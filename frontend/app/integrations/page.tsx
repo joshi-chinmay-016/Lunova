@@ -133,7 +133,15 @@ export default function IntegrationsPage() {
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-600 space-y-1">
                     <div className="flex items-center justify-between">
                       <span>Connected Mailbox:</span>
-                      <strong className="text-slate-900">proposals@lunetron.com</strong>
+                      <strong className="text-slate-900">
+                        {gmailStatus.data?.account?.email_address || 'proposals@lunetron.com'}
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-500">
+                      <span>Account Type:</span>
+                      <span className="font-semibold text-slate-800">
+                        {gmailStatus.data?.account?.provider === 'gmail' ? 'Personal Gmail (@gmail.com)' : 'Google Workspace'}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-500">
                       <span>Sync Interval:</span>
@@ -172,9 +180,9 @@ export default function IntegrationsPage() {
                     <Button
                       variant="primary"
                       className="w-full bg-emerald-600 hover:bg-emerald-700 font-display font-bold text-xs sm:text-sm"
-                      onClick={() => (window.location.href = '/settings?connected=gmail')}
+                      onClick={() => (window.location.href = '/settings?tab=integrations')}
                     >
-                      Connect Corporate Gmail
+                      Connect Gmail (Personal &amp; Workspace)
                     </Button>
                   )
                 ) : (

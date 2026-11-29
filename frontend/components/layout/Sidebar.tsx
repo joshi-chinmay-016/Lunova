@@ -183,12 +183,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <div className="flex items-center gap-2.5 min-w-0 truncate">
               <div className="w-8 h-8 rounded-full bg-slate-950 text-emerald-400 flex items-center justify-center font-bold text-xs shrink-0 shadow-xs font-display">
-                {user?.name ? user.name.slice(0, 2).toUpperCase() : 'SJ'}
+                {user?.name ? user.name.slice(0, 2).toUpperCase() : 'LG'}
               </div>
               {!isCollapsed && (
                 <div className="min-w-0 truncate">
                   <p className="text-xs font-bold text-slate-900 truncate leading-tight font-display">
-                    {user?.name || 'Sarah Jenkins'}
+                    {user?.name || 'Lokesh Gowda'}
                   </p>
                   <p className="text-[10px] font-mono text-emerald-700 truncate font-semibold">
                     {user?.role || 'ADMIN'}

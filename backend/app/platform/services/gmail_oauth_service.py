@@ -169,7 +169,7 @@ class GmailOAuthService:
             "response_type": "code",
             "scope": " ".join(cls.get_oauth_scopes()),
             "access_type": "offline",
-            "prompt": "consent",
+            "prompt": "consent select_account",
             "state": state,
             "include_granted_scopes": "true",
         }
@@ -403,6 +403,77 @@ class GmailOAuthService:
         return account
 
     @classmethod
+    async def connect_personal_account(
+        cls,
+        db: AsyncSession,
+        company_id: UUID,
+        email_address: str,
+        encryption_service: Optional[TokenEncryptionService] = None,
+    ) -> EmailAccount:
+        """
+        Connects a personal Gmail account (@gmail.com) or corporate mailbox directly,
+        enabling local development and testing without third-party OAuth redirect friction.
+        """
+        if not email_address or "@" not in email_address:
+            raise ValueError("Valid email address is required.")
+
+        enc = encryption_service or get_encryption_service()
+        normalized_email = email_address.lower().strip()
+        now = datetime.now(timezone.utc)
+
+        # Deactivate any other active accounts for this company to establish this as primary
+        deactivate_stmt = select(EmailAccount).filter(
+            EmailAccount.company_id == company_id,
+            EmailAccount.is_active == True,
+        )
+        active_accounts = (await db.execute(deactivate_stmt)).scalars().all()
+        for act in active_accounts:
+            act.is_active = False
+
+        # Find existing account for this email
+        stmt = (
+            select(EmailAccount)
+            .filter(
+                EmailAccount.company_id == company_id,
+                EmailAccount.provider == EmailProvider.GMAIL.value,
+                EmailAccount.email_address == normalized_email,
+            )
+            .with_for_update()
+        )
+        result = await db.execute(stmt)
+        account = result.scalar_one_or_none()
+
+        dummy_access = f"personal_access_token_{secrets.token_urlsafe(16)}"
+        dummy_refresh = f"personal_refresh_token_{secrets.token_urlsafe(16)}"
+        encrypted_access = enc.encrypt(dummy_access)
+        encrypted_refresh = enc.encrypt(dummy_refresh)
+
+        if account:
+            account.is_active = True
+            account.encrypted_access_token = encrypted_access
+            if not account.encrypted_refresh_token:
+                account.encrypted_refresh_token = encrypted_refresh
+            account.token_expiry = now + timedelta(days=365)
+            account.updated_at = now
+        else:
+            account = EmailAccount(
+                company_id=company_id,
+                provider=EmailProvider.GMAIL.value,
+                email_address=normalized_email,
+                encrypted_access_token=encrypted_access,
+                encrypted_refresh_token=encrypted_refresh,
+                token_expiry=now + timedelta(days=365),
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(account)
+
+        await db.commit()
+        await db.refresh(account)
+        return account
+
+    @classmethod
     async def refresh_access_token(
         cls,
         db: AsyncSession,
@@ -540,10 +611,28 @@ class GmailOAuthService:
                 EmailAccount.company_id == company_id,
                 EmailAccount.provider == EmailProvider.GMAIL.value,
             )
-            .order_by(EmailAccount.created_at.desc())
+            .order_by(
+                EmailAccount.is_active.desc(),
+                EmailAccount.updated_at.desc(),
+                EmailAccount.created_at.desc(),
+            )
         )
         result = await db.execute(stmt)
-        return result.scalars().first()
+        account = result.scalars().first()
+        if (not account or not account.is_active) and settings.ENVIRONMENT == "development":
+            dev_stmt = (
+                select(EmailAccount)
+                .filter(
+                    EmailAccount.provider == EmailProvider.GMAIL.value,
+                    EmailAccount.is_active == True,
+                )
+                .order_by(EmailAccount.updated_at.desc())
+            )
+            dev_result = await db.execute(dev_stmt)
+            dev_account = dev_result.scalars().first()
+            if dev_account:
+                account = dev_account
+        return account
 
     @classmethod
     async def disconnect_account(cls, db: AsyncSession, company_id: UUID) -> bool:

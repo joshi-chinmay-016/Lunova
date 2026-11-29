@@ -29,10 +29,14 @@ export default function KnowledgeBasePage() {
   const filteredDocuments = useMemo(() => {
     if (!documents) return [];
     return documents.filter((doc) => {
+      const docName = (doc.name || '').toLowerCase();
+      const docCategory = (doc.category || '').toLowerCase();
+      const searchLower = (search || '').toLowerCase();
+
       const matchesSearch =
-        !search ||
-        doc.name.toLowerCase().includes(search.toLowerCase()) ||
-        doc.category.toLowerCase().includes(search.toLowerCase());
+        !searchLower ||
+        docName.includes(searchLower) ||
+        docCategory.includes(searchLower);
 
       const matchesType = typeFilter === 'ALL' || doc.type === typeFilter;
       return matchesSearch && matchesType;

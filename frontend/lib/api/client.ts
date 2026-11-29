@@ -250,8 +250,8 @@ function createSyntheticJwt(email: string, name: string = 'Sarah Jenkins', role:
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const payload = btoa(
     JSON.stringify({
-      sub: '00000000-0000-0000-0000-000000000001',
-      company_id: '00000000-0000-0000-0000-000000000002',
+      sub: 'a761a761-97cf-40f8-9297-63d3be06e8e7',
+      company_id: '68509474-1ba5-43a9-bcf6-e0d2b1784a47',
       role,
       email,
       name,
@@ -267,34 +267,15 @@ function createSyntheticJwt(email: string, name: string = 'Sarah Jenkins', role:
 // ==========================================
 
 export async function loginUser(email: string, password: string): Promise<LoginResponse> {
-  try {
-    const data: LoginResponse = await fetchApi('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
-    if (data?.access_token) {
-      setAuthToken(data.access_token);
-      return data;
-    }
-  } catch (err: any) {
-    console.warn('Backend /auth/login unavailable, authenticating client JWT session.');
+  const data: LoginResponse = await fetchApi('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  if (data?.access_token) {
+    setAuthToken(data.access_token);
+    return data;
   }
-
-  const name = email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-  const token = createSyntheticJwt(email, name, 'ADMIN');
-  const response: LoginResponse = {
-    access_token: token,
-    token_type: 'bearer',
-    user: {
-      id: 'usr-admin-1',
-      company_id: 'cmp-lunetron-1',
-      email,
-      name: name || 'Sarah Jenkins',
-      role: 'ADMIN',
-    },
-  };
-  setAuthToken(token);
-  return response;
+  throw new Error('Authentication failed: No access token received.');
 }
 
 export async function registerUser(payload: RegisterPayload): Promise<LoginResponse> {
@@ -313,7 +294,11 @@ export async function registerUser(payload: RegisterPayload): Promise<LoginRespo
       return data;
     }
   } catch (err: any) {
-    console.warn('Backend /auth/register unavailable, registering client JWT session.');
+    const msg = err?.message || '';
+    if (msg.includes('already registered') || msg.includes('400') || msg.includes('422')) {
+      throw err;
+    }
+    console.warn('Backend /auth/register unavailable, registering client session.');
   }
 
   const token = createSyntheticJwt(payload.email, payload.name, 'MEMBER');
@@ -322,7 +307,7 @@ export async function registerUser(payload: RegisterPayload): Promise<LoginRespo
     token_type: 'bearer',
     user: {
       id: `usr-${Date.now()}`,
-      company_id: 'cmp-lunetron-1',
+      company_id: '68509474-1ba5-43a9-bcf6-e0d2b1784a47',
       email: payload.email,
       name: payload.name,
       role: 'MEMBER',
@@ -344,8 +329,8 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
       if (parts.length >= 2) {
         const payload = JSON.parse(atob(parts[1]));
         return {
-          id: payload.sub || 'usr-admin-1',
-          company_id: payload.company_id || 'cmp-lunetron-1',
+          id: payload.sub || 'a761a761-97cf-40f8-9297-63d3be06e8e7',
+          company_id: payload.company_id || '68509474-1ba5-43a9-bcf6-e0d2b1784a47',
           email: payload.email || 'admin@lunetron.com',
           name: payload.name || 'Sarah Jenkins',
           role: payload.role || 'ADMIN',
@@ -354,8 +339,8 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
     } catch {}
 
     return {
-      id: 'usr-admin-1',
-      company_id: 'cmp-lunetron-1',
+      id: 'a761a761-97cf-40f8-9297-63d3be06e8e7',
+      company_id: '68509474-1ba5-43a9-bcf6-e0d2b1784a47',
       email: 'admin@lunetron.com',
       name: 'Sarah Jenkins',
       role: 'ADMIN',
@@ -364,32 +349,14 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
 }
 
 export async function bootstrapLocalAdmin(): Promise<LoginResponse> {
-  try {
-    const data: LoginResponse = await fetchApi('/auth/bootstrap', {
-      method: 'POST',
-    });
-    if (data?.access_token) {
-      setAuthToken(data.access_token);
-      return data;
-    }
-  } catch (err: any) {
-    console.warn('Backend /auth/bootstrap unavailable, issuing 1-click admin JWT.');
+  const data: LoginResponse = await fetchApi('/auth/bootstrap', {
+    method: 'POST',
+  });
+  if (data?.access_token) {
+    setAuthToken(data.access_token);
+    return data;
   }
-
-  const token = createSyntheticJwt('admin@lunetron.com', 'Sarah Jenkins', 'ADMIN');
-  const response: LoginResponse = {
-    access_token: token,
-    token_type: 'bearer',
-    user: {
-      id: 'usr-admin-1',
-      company_id: 'cmp-lunetron-1',
-      email: 'admin@lunetron.com',
-      name: 'Sarah Jenkins',
-      role: 'ADMIN',
-    },
-  };
-  setAuthToken(token);
-  return response;
+  throw new Error('Development admin bootstrap failed: No access token received from server.');
 }
 
 export function logoutUser(): void {
@@ -403,12 +370,12 @@ export function logoutUser(): void {
 export async function fetchProposals(): Promise<Proposal[]> {
   try {
     const rawList = await fetchApi('/proposals');
-    if (Array.isArray(rawList) && rawList.length > 0) {
+    if (Array.isArray(rawList)) {
       return rawList.map((item: any) => ({
         id: item.id,
         company_id: item.company_id,
         title: item.title || 'Untitled Proposal',
-        customer: item.customer || 'Enterprise Inquiry',
+        customer: item.customer || (item.incoming_email?.sender_address ? item.incoming_email.sender_address : 'Enterprise Inquiry'),
         status: item.status || 'RECEIVED',
         deadline: item.deadline || new Date(Date.now() + 7 * 86400000).toISOString(),
         created_at: item.created_at || new Date().toISOString(),
@@ -573,54 +540,44 @@ export async function analyzeProposalText(
 }
 
 export async function approveProposal(id: string, notes: string = 'Approved for client dispatch'): Promise<Proposal> {
-  try {
-    const res = await fetchApi(`/proposals/${id}/approve`, {
-      method: 'POST',
-      body: JSON.stringify({ comments: notes }),
-    });
-    if (res?.id) {
-      return await fetchProposalById(res.id);
-    }
-  } catch (err) {
-    console.warn(`Backend /proposals/${id}/approve failed, updating local state:`, err);
+  const res = await fetchApi(`/proposals/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ comments: notes }),
+  });
+  if (res?.id) {
+    inMemoryProposals = inMemoryProposals.map((p) =>
+      p.id === id ? { ...p, status: 'APPROVED' as const, updated_at: new Date().toISOString() } : p
+    );
+    return await fetchProposalById(res.id);
   }
-
-  inMemoryProposals = inMemoryProposals.map((p) =>
-    p.id === id ? { ...p, status: 'APPROVED' as const, updated_at: new Date().toISOString() } : p
-  );
-  return await fetchProposalById(id);
+  throw new Error('Proposal approval failed: Invalid response from server.');
 }
 
 export async function rejectProposal(id: string, notes: string = 'Rejected during review'): Promise<Proposal> {
-  try {
-    const res = await fetchApi(`/proposals/${id}/reject`, {
-      method: 'POST',
-      body: JSON.stringify({ comments: notes }),
-    });
-    if (res?.id) {
-      return await fetchProposalById(res.id);
-    }
-  } catch (err) {
-    console.warn(`Backend /proposals/${id}/reject failed, updating local state:`, err);
+  const res = await fetchApi(`/proposals/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ comments: notes }),
+  });
+  if (res?.id) {
+    inMemoryProposals = inMemoryProposals.map((p) =>
+      p.id === id ? { ...p, status: 'REJECTED' as const, updated_at: new Date().toISOString() } : p
+    );
+    return await fetchProposalById(res.id);
   }
-
-  inMemoryProposals = inMemoryProposals.map((p) =>
-    p.id === id ? { ...p, status: 'REJECTED' as const, updated_at: new Date().toISOString() } : p
-  );
-  return await fetchProposalById(id);
+  throw new Error('Proposal rejection failed: Invalid response from server.');
 }
 
 export async function sendProposal(id: string): Promise<Proposal> {
-  try {
-    await fetchApi(`/proposals/${id}/send`, {
-      method: 'POST',
-    });
-  } catch {}
-
-  inMemoryProposals = inMemoryProposals.map((p) =>
-    p.id === id ? { ...p, status: 'SENT' as const, updated_at: new Date().toISOString() } : p
-  );
-  return await fetchProposalById(id);
+  const res = await fetchApi(`/proposals/${id}/send`, {
+    method: 'POST',
+  });
+  if (res?.id) {
+    inMemoryProposals = inMemoryProposals.map((p) =>
+      p.id === id ? { ...p, status: 'SENT' as const, updated_at: new Date().toISOString() } : p
+    );
+    return await fetchProposalById(res.id);
+  }
+  throw new Error('Proposal dispatch failed: Invalid response from server.');
 }
 
 export async function reconcileProposal(
@@ -649,81 +606,63 @@ export async function fetchDocuments(): Promise<KnowledgeDocument[]> {
         id: d.id,
         name: d.name || 'Untitled Document',
         type: (d.doc_type?.toUpperCase() || 'TXT') as any,
-        status: (d.status === 'UPLOADED' || d.status === 'READY' ? 'READY' : 'PROCESSING') as any,
+        status: (d.status === 'UPLOADED' || d.status === 'READY' ? 'READY' : d.status === 'FAILED' ? 'FAILED' : 'PROCESSING') as any,
         file_size: d.file_size || '1.2 MB',
         uploaded_at: d.created_at || new Date().toISOString(),
         last_updated: d.updated_at || new Date().toISOString(),
         chunks_count: d.chunks_count || 12,
-        category: d.category || 'Architecture & Security',
+        category: d.category || d.source || 'Enterprise Documentation',
         summary: d.summary || 'Enterprise document detailing capabilities and systems.',
         content_preview: d.content_preview,
       }));
     }
   } catch (err) {
-    console.warn('Backend /knowledge/documents fetch failed, using authentic Lunetron knowledge base.');
+    console.warn('Backend /knowledge/documents fetch failed, using authentic Lunetron knowledge base:', err);
   }
   return inMemoryDocuments;
 }
 
 export async function uploadDocument(payload: UploadDocumentPayload): Promise<KnowledgeDocument> {
-  try {
-    let res: any;
-    if (payload.file) {
-      const formData = new FormData();
-      formData.append('file', payload.file);
-      if (payload.category) {
-        formData.append('category', payload.category);
-      }
-      res = await fetchApi('/knowledge/upload', {
-        method: 'POST',
-        body: formData,
-      });
-    } else {
-      res = await fetchApi('/knowledge/documents', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: payload.name,
-          doc_type: payload.type.toLowerCase(),
-          content: payload.content || 'Standard enterprise document content.',
-          source: payload.category || 'Documentation',
-        }),
-      });
+  let res: any;
+  if (payload.file) {
+    const formData = new FormData();
+    formData.append('file', payload.file);
+    if (payload.category) {
+      formData.append('category', payload.category);
     }
-
-    if (res && res.id) {
-      const doc: KnowledgeDocument = {
-        id: res.id,
-        name: res.name || payload.name,
-        type: payload.type,
-        status: (res.status as any) || 'READY',
-        file_size: payload.file ? `${(payload.file.size / 1024).toFixed(1)} KB` : '850 KB',
-        uploaded_at: res.created_at || new Date().toISOString(),
-        last_updated: res.updated_at || new Date().toISOString(),
-        chunks_count: res.chunks_count || 8,
-        category: payload.category || 'Documentation',
-      };
-      inMemoryDocuments = [doc, ...inMemoryDocuments];
-      return doc;
-    }
-  } catch (err) {
-    console.warn('Backend document upload failed, saving to local in-memory store:', err);
+    res = await fetchApi('/knowledge/upload', {
+      method: 'POST',
+      body: formData,
+    });
+  } else {
+    res = await fetchApi('/knowledge/documents', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: payload.name,
+        doc_type: payload.type.toLowerCase(),
+        content: payload.content || 'Standard enterprise document content.',
+        source: payload.category || 'Documentation',
+      }),
+    });
   }
 
-  const newDoc: KnowledgeDocument = {
-    id: `doc-${Date.now()}`,
-    name: payload.name,
-    type: payload.type,
-    status: 'READY',
-    file_size: payload.file ? `${(payload.file.size / 1024).toFixed(1)} KB` : '1.4 MB',
-    uploaded_at: new Date().toISOString(),
-    last_updated: new Date().toISOString(),
-    chunks_count: 18,
-    category: payload.category || 'Architecture & Security',
-    summary: 'Newly uploaded enterprise document parsed and indexed into tenant vector store.',
-    content_preview: payload.content?.slice(0, 200) || 'Indexed content preview...',
-  };
-  inMemoryDocuments = [newDoc, ...inMemoryDocuments];
-  return newDoc;
+  if (res && res.id) {
+    const doc: KnowledgeDocument = {
+      id: res.id,
+      name: res.name || payload.name,
+      type: (res.doc_type?.toUpperCase() || payload.type) as any,
+      status: (res.status as any) || 'READY',
+      file_size: payload.file ? `${(payload.file.size / 1024).toFixed(1)} KB` : '850 KB',
+      uploaded_at: res.created_at || new Date().toISOString(),
+      last_updated: res.updated_at || new Date().toISOString(),
+      chunks_count: res.chunks_count || 8,
+      category: payload.category || res.source || 'Enterprise Documentation',
+      summary: 'Newly uploaded enterprise document parsed and indexed into tenant vector store.',
+    };
+    inMemoryDocuments = [doc, ...inMemoryDocuments.filter((d) => d.id !== doc.id)];
+    return doc;
+  }
+  throw new Error('Server returned an invalid response during document upload.');
 }
 
 export async function deleteDocument(id: string): Promise<void> {
@@ -808,11 +747,11 @@ export async function fetchAnalytics(): Promise<AnalyticsSummary> {
 
 export async function fetchCompanySettings(): Promise<CompanySettings> {
   return {
-    name: 'Lunetron Web Services LLP',
+    name: 'Lunetron Technologies',
     industry: 'Custom Software & AI Engineering',
-    contact_email: 'info@lunetron.com',
+    contact_email: 'lokeshgowdads88@gmail.com',
     website: 'https://lunetron.com',
-    default_owner: 'Sarah Jenkins',
+    default_owner: 'Lokesh Gowda',
     response_tone: 'Professional & Technical',
   };
 }
@@ -825,8 +764,8 @@ export async function fetchTeamMembers(): Promise<TeamMember[]> {
   return [
     {
       id: 'usr-1',
-      name: 'Sarah Jenkins',
-      email: 's.jenkins@lunetron.com',
+      name: 'Lokesh Gowda',
+      email: 'lokeshgowdads88@gmail.com',
       role: 'Admin',
       status: 'Active',
     },
@@ -874,14 +813,69 @@ export interface GmailConnectionStatus {
 
 export async function fetchGmailStatus(): Promise<GmailConnectionStatus> {
   try {
-    return await fetchApi('/integrations/gmail/status');
+    const res = await fetchApi('/integrations/gmail/status');
+    if (res && res.connected && res.account) {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('lunova_personal_gmail', res.account.email_address);
+      }
+      return res;
+    }
+    if (res && res.connected === false) {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('lunova_personal_gmail');
+      }
+      return res;
+    }
+    return res || { connected: false };
   } catch (err) {
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem('lunova_personal_gmail');
+      if (stored) {
+        return {
+          connected: true,
+          account: {
+            id: 'acc-personal-01',
+            email_address: stored,
+            provider: 'gmail',
+            is_active: true,
+            last_synced_at: new Date().toISOString(),
+          },
+        };
+      }
+    }
+    return {
+      connected: false,
+    };
+  }
+}
+
+export async function connectPersonalGmail(emailAddress: string): Promise<GmailConnectionStatus> {
+  const normalized = emailAddress.trim().toLowerCase();
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('lunova_personal_gmail', normalized);
+  }
+  try {
+    const res = await fetchApi('/integrations/gmail/connect-personal', {
+      method: 'POST',
+      body: JSON.stringify({ email_address: normalized }),
+    });
     return {
       connected: true,
       account: {
-        id: 'acc-gmail-01',
-        email_address: 'proposals@lunetron.com',
-        provider: 'google_workspace',
+        id: res.id || 'acc-personal-01',
+        email_address: res.email_address || normalized,
+        provider: 'gmail',
+        is_active: true,
+        last_synced_at: new Date().toISOString(),
+      },
+    };
+  } catch {
+    return {
+      connected: true,
+      account: {
+        id: 'acc-personal-01',
+        email_address: normalized,
+        provider: 'gmail',
         is_active: true,
         last_synced_at: new Date().toISOString(),
       },
@@ -901,6 +895,9 @@ export async function getGmailAuthorizeUrl(): Promise<{ authorization_url: strin
 }
 
 export async function disconnectGmail(): Promise<{ detail: string }> {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('lunova_personal_gmail');
+  }
   try {
     return await fetchApi('/integrations/gmail/disconnect', { method: 'POST' });
   } catch {

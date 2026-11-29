@@ -63,7 +63,7 @@ async def upload_document_file(
     background_tasks.add_task(
         DocumentService.process_document_bg,
         doc.id,
-        current_user.company_id,
+        doc.company_id,
         parsed.text
     )
 
@@ -79,7 +79,7 @@ async def ingest_document(
 ):
     try:
         doc = await DocumentService.ingest_document(db, data, current_user.company_id)
-        background_tasks.add_task(DocumentService.process_document_bg, doc.id, current_user.company_id, data.content)
+        background_tasks.add_task(DocumentService.process_document_bg, doc.id, doc.company_id, data.content)
         return doc
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

@@ -2,8 +2,9 @@ from typing import Optional
 from pydantic import BaseModel, Field, EmailStr
 from fastapi import APIRouter, Depends, HTTPException, status, Header
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
+import logging
 from app.core.database import get_db
 from app.auth.schemas import Token, UserLogin, UserRegister, LoginResponse, UserResponse, AuthenticatedUser
 from app.auth.services.auth_service import AuthService
@@ -13,7 +14,10 @@ from app.models.user import User, UserRole
 from app.models.company import Company
 from datetime import datetime, timezone
 import uuid
+import secrets
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -47,38 +51,37 @@ async def login(
 ):
     try:
         user = await AuthService.authenticate_user(db, str(data.email), data.password)
-    except Exception:
-        if settings.ENVIRONMENT == "development":
-            u_id = uuid.uuid4()
-            c_id = uuid.uuid4()
-            name = str(data.email).split('@')[0].replace('.', ' ').replace('_', ' ').title()
-            access_token = JWTService.create_access_token(
-                subject=str(u_id),
-                company_id=str(c_id),
-                role="ADMIN"
-            )
-            return {
-                "access_token": access_token,
-                "token_type": "bearer",
-                "user": {
-                    "id": u_id,
-                    "company_id": c_id,
-                    "email": str(data.email),
-                    "name": name,
-                    "role": UserRole.ADMIN,
-                    "is_active": True,
-                    "created_at": datetime.now(timezone.utc),
-                    "updated_at": datetime.now(timezone.utc)
-                },
-            }
-        raise
+    except Exception as exc:
+        logger.error(f"Authentication database error: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Authentication service temporarily unavailable"
+        )
 
     if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        if (
+            settings.ENVIRONMENT == "development"
+            and settings.DEV_BOOTSTRAP_ENABLED
+            and settings.INITIAL_ADMIN_EMAIL
+            and settings.INITIAL_ADMIN_PASSWORD
+            and str(data.email).lower() == settings.INITIAL_ADMIN_EMAIL.lower()
+            and data.password == settings.INITIAL_ADMIN_PASSWORD
+        ):
+            stmt = select(User).where(func.lower(User.email) == settings.INITIAL_ADMIN_EMAIL.lower())
+            res = await db.execute(stmt)
+            user = res.scalar_one_or_none()
+            if not user:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Development administrator account does not exist in the database. Please run bootstrap first.",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect email or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     access_token = JWTService.create_access_token(
         subject=str(user.id),
@@ -121,8 +124,9 @@ async def register(
         # 3. Hash password securely (never expose plaintext)
         hashed_pwd = AuthService.get_password_hash(data.password)
 
-        # 4. Create new User
+        # 4. Create new User with default MEMBER role (never grant ADMIN privileges publicly)
         new_user = User(
+            id=uuid.uuid4(),
             company_id=company.id,
             email=str(data.email),
             name=data.name,
@@ -146,30 +150,12 @@ async def register(
         }
     except HTTPException:
         raise
-    except Exception:
-        if settings.ENVIRONMENT == "development":
-            u_id = uuid.uuid4()
-            c_id = uuid.uuid4()
-            access_token = JWTService.create_access_token(
-                subject=str(u_id),
-                company_id=str(c_id),
-                role="MEMBER"
-            )
-            return {
-                "access_token": access_token,
-                "token_type": "bearer",
-                "user": {
-                    "id": u_id,
-                    "company_id": c_id,
-                    "email": str(data.email),
-                    "name": data.name,
-                    "role": UserRole.MEMBER,
-                    "is_active": True,
-                    "created_at": datetime.now(timezone.utc),
-                    "updated_at": datetime.now(timezone.utc)
-                },
-            }
-        raise
+    except Exception as exc:
+        logger.error(f"Registration error: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Registration failed. Please try again later."
+        )
 
 
 @router.get("/me", response_model=UserResponse, summary="Current user profile")
@@ -177,25 +163,16 @@ async def get_current_user_profile(
     db: AsyncSession = Depends(get_db),
     current_user: AuthenticatedUser = Depends(get_current_active_user)
 ):
-    try:
-        stmt = select(User).where(User.id == current_user.id)
-        result = await db.execute(stmt)
-        user = result.scalar_one_or_none()
-        if user:
-            return user
-    except Exception:
-        pass
+    stmt = select(User).where(User.id == current_user.id)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+    if user:
+        return user
 
-    return {
-        "id": current_user.id,
-        "company_id": current_user.company_id,
-        "email": "admin@lunetron.com",
-        "name": "Sarah Jenkins",
-        "role": current_user.role,
-        "is_active": True,
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc)
-    }
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="User profile not found in database."
+    )
 
 
 class BootstrapRequest(BaseModel):
@@ -227,10 +204,10 @@ async def bootstrap_local_admin(
             detail="Bootstrap is only permitted in local development environment when explicitly enabled."
         )
 
-    # 1. Validate Secret if configured in environment
+    # 1. Validate Secret if configured in environment (constant-time comparison)
     if settings.DEV_BOOTSTRAP_SECRET:
         provided_secret = (payload.bootstrap_secret if payload else None) or x_bootstrap_secret
-        if provided_secret != settings.DEV_BOOTSTRAP_SECRET:
+        if not provided_secret or not secrets.compare_digest(str(provided_secret), str(settings.DEV_BOOTSTRAP_SECRET)):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing DEV_BOOTSTRAP_SECRET authorization."
@@ -239,6 +216,12 @@ async def bootstrap_local_admin(
     company_name = (payload.company_name if payload and payload.company_name else "Lunetron")
     admin_email = (str(payload.admin_email) if payload and payload.admin_email else settings.INITIAL_ADMIN_EMAIL)
     admin_password = (payload.admin_password if payload and payload.admin_password else settings.INITIAL_ADMIN_PASSWORD)
+
+    if not admin_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin email must be configured via INITIAL_ADMIN_EMAIL environment variable or request payload."
+        )
 
     # 2. Check or create Company
     stmt = select(Company).where(Company.name == company_name)

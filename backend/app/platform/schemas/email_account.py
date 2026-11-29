@@ -28,6 +28,10 @@ class GmailConnectionStatusResponse(BaseModel):
     account: Optional[EmailAccountResponse] = None
 
 
+class ConnectPersonalGmailRequest(BaseModel):
+    email_address: str
+
+
 class SyncDurationMetrics(BaseModel):
     gmail_api_fetch_ms: float = 0.0
     message_normalization_ms: float = 0.0

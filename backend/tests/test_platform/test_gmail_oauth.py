@@ -921,6 +921,44 @@ async def test_refresh_endpoint_admin_only_and_safe_response(async_client, test_
         app.dependency_overrides.pop(get_db, None)
 
 
+@pytest.mark.asyncio
+async def test_connect_personal_gmail_endpoint(async_client):
+    """Verify that an administrator can directly connect a personal Gmail account."""
+    company_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    admin_headers = create_auth_headers(user_id, company_id, UserRole.ADMIN)
+
+    personal_email = "personal.developer@gmail.com"
+
+    with patch.object(
+        GmailOAuthService,
+        "connect_personal_account",
+        new_callable=AsyncMock,
+    ) as mock_connect:
+        mock_account = EmailAccount(
+            id=uuid.uuid4(),
+            company_id=company_id,
+            provider="gmail",
+            email_address=personal_email,
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+        mock_connect.return_value = mock_account
+
+        resp = await async_client.post(
+            "/api/v1/integrations/gmail/connect-personal",
+            json={"email_address": personal_email},
+            headers=admin_headers,
+        )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["email_address"] == personal_email
+        assert data["is_active"] is True
+        mock_connect.assert_awaited_once()
+
+
 # ---------------------------------------------------------------------------
 # Migration Chain Compatibility Test
 # ---------------------------------------------------------------------------

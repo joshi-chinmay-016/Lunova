@@ -9,6 +9,7 @@ import {
   fetchGmailStatus,
   getGmailAuthorizeUrl,
   disconnectGmail,
+  connectPersonalGmail,
   syncGmailInbox,
   GmailConnectionStatus,
 } from '@/lib/api/client';
@@ -19,6 +20,7 @@ export function useCompanySettings() {
   const query = useQuery<CompanySettings>({
     queryKey: ['settings', 'company'],
     queryFn: fetchCompanySettings,
+    staleTime: 1000 * 60,
   });
 
   const mutation = useMutation({
@@ -35,6 +37,7 @@ export function useTeamMembers() {
   return useQuery<TeamMember[]>({
     queryKey: ['settings', 'team'],
     queryFn: fetchTeamMembers,
+    staleTime: 1000 * 60,
   });
 }
 
@@ -43,6 +46,7 @@ export function useAIConfiguration() {
   const query = useQuery<AIConfiguration>({
     queryKey: ['settings', 'ai'],
     queryFn: fetchAIConfiguration,
+    staleTime: 1000 * 60,
   });
 
   const mutation = useMutation({
@@ -59,6 +63,7 @@ export function useIntegrations() {
   return useQuery<IntegrationItem[]>({
     queryKey: ['settings', 'integrations'],
     queryFn: fetchIntegrations,
+    staleTime: 1000 * 30,
   });
 }
 
@@ -66,6 +71,7 @@ export function useGmailStatus() {
   return useQuery<GmailConnectionStatus>({
     queryKey: ['integrations', 'gmail', 'status'],
     queryFn: fetchGmailStatus,
+    staleTime: 1000 * 30,
   });
 }
 
@@ -76,6 +82,19 @@ export function useDisconnectGmail() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings', 'integrations'] });
       queryClient.invalidateQueries({ queryKey: ['integrations', 'gmail', 'status'] });
+    },
+  });
+}
+
+export function useConnectPersonalGmail() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (emailAddress: string) => connectPersonalGmail(emailAddress),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['settings', 'integrations'] });
+      queryClient.invalidateQueries({ queryKey: ['integrations', 'gmail', 'status'] });
+      queryClient.invalidateQueries({ queryKey: ['proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['responseCenterMetrics'] });
     },
   });
 }

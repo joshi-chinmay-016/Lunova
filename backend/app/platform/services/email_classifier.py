@@ -105,6 +105,25 @@ class EmailClassifier:
         "poc",
         "sla",
         "features",
+        "detail",
+        "details",
+        "information",
+        "info",
+        "inquiry",
+        "inquiries",
+        "inquire",
+        "request",
+        "need",
+        "want",
+        "looking for",
+        "interested",
+        "project",
+        "overview",
+        "documentation",
+        "solution",
+        "services",
+        "ecosnap",
+        "demo",
     )
 
     @classmethod
@@ -216,11 +235,21 @@ class EmailClassifier:
                 signals=signals,
             )
 
-        # 7. Fallback to Automated/Informational notification if no customer questions or RFP terms
+        # 7. Fallback: If not automated sender/subject, not spam, and not newsletter:
+        # If the email has human content, it is an actionable customer inquiry!
+        if len(body_clean) > 0 or len(subject_clean) > 0:
+            return ClassificationResult(
+                classification=EmailClassification.GENERAL_INQUIRY,
+                confidence=0.80,
+                reasons=["Direct human message requiring informational response."],
+                is_actionable=True,
+                signals=signals,
+            )
+
         return ClassificationResult(
             classification=EmailClassification.AUTOMATED_NOTIFICATION,
             confidence=0.70,
-            reasons=["Informational message without actionable RFP terms or customer questions."],
+            reasons=["Empty message without content."],
             is_actionable=False,
             signals=signals,
         )

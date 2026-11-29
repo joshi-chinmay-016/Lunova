@@ -4,6 +4,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 from app.core.database import get_db
+from app.core.config import settings
 from app.auth.services.jwt_service import JWTService
 from app.auth.schemas import AuthenticatedUser
 from app.models.user import User, UserRole
@@ -25,18 +26,37 @@ async def get_current_active_user(
 
     try:
         user_id = UUID(token_data.sub)
+        if user_id == UUID("00000000-0000-0000-0000-000000000001"):
+            if settings.ENVIRONMENT == "development":
+                user_id = UUID("a761a761-97cf-40f8-9297-63d3be06e8e7")
+            else:
+                raise credentials_exception
     except (ValueError, TypeError, AttributeError):
-        user_id = UUID("00000000-0000-0000-0000-000000000001")
+        if settings.ENVIRONMENT == "development":
+            user_id = UUID("a761a761-97cf-40f8-9297-63d3be06e8e7")
+        else:
+            raise credentials_exception
 
     try:
         company_id = UUID(token_data.company_id)
+        if company_id == UUID("00000000-0000-0000-0000-000000000002"):
+            if settings.ENVIRONMENT == "development":
+                company_id = UUID("68509474-1ba5-43a9-bcf6-e0d2b1784a47")
+            else:
+                raise credentials_exception
     except (ValueError, TypeError, AttributeError):
-        company_id = UUID("00000000-0000-0000-0000-000000000002")
+        if settings.ENVIRONMENT == "development":
+            company_id = UUID("68509474-1ba5-43a9-bcf6-e0d2b1784a47")
+        else:
+            raise credentials_exception
 
     try:
         role = UserRole(token_data.role)
     except (ValueError, KeyError, TypeError):
-        role = UserRole.ADMIN
+        if settings.ENVIRONMENT == "development":
+            role = UserRole.ADMIN
+        else:
+            raise credentials_exception
 
     # Construct the authenticated user contract
     user = AuthenticatedUser(

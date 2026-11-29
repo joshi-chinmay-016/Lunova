@@ -22,6 +22,7 @@ from app.platform.integrations.gmail.message_normalizer import (
 from app.platform.services.attachment_storage import AttachmentStorageService
 from app.platform.services.email_classifier import EmailClassifier, EmailClassification
 from app.platform.services.gmail_oauth_service import GmailOAuthService
+from app.core.config import settings
 from intelligence.document_processing.parser import AttachmentParser, DocumentParseStatus
 
 logger = logging.getLogger(__name__)
@@ -134,6 +135,14 @@ class GmailSyncService:
             if not account or not account.is_active:
                 raise ValueError("No active Gmail account connected for this company.")
 
+            # Ingest records under the primary company associated with the email account
+            sync_company_id = account.company_id if account.company_id else company_id
+            if settings.ENVIRONMENT == "development":
+                from app.models.company import Company
+                comp_check = (await db.execute(select(Company).filter(Company.id == sync_company_id))).scalar_one_or_none()
+                if not comp_check:
+                    sync_company_id = UUID("68509474-1ba5-43a9-bcf6-e0d2b1784a47")
+
             # 2. Get client & helpers
             client = custom_client or await cls.get_authenticated_client(db, account)
             storage = attachment_storage or AttachmentStorageService()
@@ -213,7 +222,7 @@ class GmailSyncService:
                 # Idempotency check: verify message has not already been ingested
                 db_check_start = time.perf_counter()
                 stmt = select(Email).filter(
-                    Email.company_id == company_id,
+                    Email.company_id == sync_company_id,
                     Email.message_id == msg_id,
                 )
                 existing_res = await db.execute(stmt)
@@ -228,8 +237,38 @@ class GmailSyncService:
                 db_persistence_duration += (time.perf_counter() - db_check_start) * 1000
 
                 if existing:
-                    skipped_dupes += 1
-                    continue
+                    if existing.proposal_id is not None:
+                        skipped_dupes += 1
+                        continue
+                    # Existing record had no proposal attached (e.g. was previously non-actionable)
+                    # Re-evaluate classification to recover valid customer inquiries
+                    re_class = EmailClassifier.classify(
+                        sender=existing.sender_address,
+                        recipient=existing.recipient_address,
+                        subject=existing.subject or "",
+                        body=existing.body or "",
+                        account_email=account.email_address,
+                    )
+                    if re_class.is_actionable:
+                        prop_title = existing.subject if existing.subject and existing.subject.strip() and existing.subject != "No Subject" else (
+                            f"Inquiry: {existing.body[:40]}..." if existing.body else "Customer Inquiry"
+                        )
+                        recovery_prop = Proposal(
+                            company_id=sync_company_id,
+                            title=prop_title,
+                            status=ProposalStatus.RECEIVED,
+                            classification=re_class.classification.value,
+                        )
+                        db.add(recovery_prop)
+                        await db.flush()
+                        existing.proposal_id = recovery_prop.id
+                        existing.classification = re_class.classification.value
+                        new_proposals += 1
+                        created_proposal_ids.append(recovery_prop.id)
+                        continue
+                    else:
+                        skipped_dupes += 1
+                        continue
 
                 # Retrieve full message via threadpool
                 try:
@@ -257,7 +296,7 @@ class GmailSyncService:
                     stmt_thread = (
                         select(Email.proposal_id)
                         .filter(
-                            Email.company_id == company_id,
+                            Email.company_id == sync_company_id,
                             Email.thread_id == norm.thread_id,
                             Email.proposal_id.isnot(None),
                         )
@@ -288,17 +327,19 @@ class GmailSyncService:
                     db_prop_start = time.perf_counter()
                     if existing_proposal_id:
                         proposal_id = existing_proposal_id
-                        stmt_prop = select(Proposal).filter(Proposal.id == proposal_id, Proposal.company_id == company_id)
+                        stmt_prop = select(Proposal).filter(Proposal.id == proposal_id, Proposal.company_id == sync_company_id)
                         prop_res = await db.execute(stmt_prop)
                         prop_obj = prop_res.scalar_one_or_none() if hasattr(prop_res, "scalar_one_or_none") else None
                         if prop_obj:
-                            prop_obj.status = ProposalStatus.PROCESSING
+                            prop_obj.status = ProposalStatus.REVIEW_REQUIRED
                             prop_obj.classification = classification_res.classification.value
                             prop_obj.updated_at = datetime.now(timezone.utc)
                     else:
-                        proposal_title = norm.subject if norm.subject and norm.subject.strip() else "Untitled Customer Inquiry"
+                        proposal_title = norm.subject if norm.subject and norm.subject.strip() and norm.subject.strip() != "No Subject" else (
+                            f"Inquiry: {email_body_clean[:40]}..." if email_body_clean else "Untitled Customer Inquiry"
+                        )
                         proposal = Proposal(
-                            company_id=company_id,
+                            company_id=sync_company_id,
                             title=proposal_title,
                             status=ProposalStatus.RECEIVED,
                             classification=classification_res.classification.value,
@@ -313,7 +354,7 @@ class GmailSyncService:
                 # 3. Create incoming Email record with classification metadata
                 db_email_start = time.perf_counter()
                 email_rec = Email(
-                    company_id=company_id,
+                    company_id=sync_company_id,
                     proposal_id=proposal_id,
                     email_account_id=account.id,
                     direction=EmailDirection.INCOMING,
@@ -338,7 +379,7 @@ class GmailSyncService:
                     # Oversized check before download if size is known
                     if att_meta.size_bytes and att_meta.size_bytes > MAX_ATTACHMENT_SIZE:
                         att_record = EmailAttachment(
-                            company_id=company_id,
+                            company_id=sync_company_id,
                             email_id=email_rec.id,
                             proposal_id=proposal_id,
                             filename=att_meta.filename,
@@ -378,7 +419,7 @@ class GmailSyncService:
                                 # Save to disk
                                 att_save_start = time.perf_counter()
                                 storage_path = storage.save_attachment(
-                                    company_id=company_id,
+                                    company_id=sync_company_id,
                                     filename=att_meta.filename,
                                     content=raw_bytes,
                                     proposal_id=proposal_id,
@@ -407,7 +448,7 @@ class GmailSyncService:
 
                     # Persist EmailAttachment record
                     att_record = EmailAttachment(
-                        company_id=company_id,
+                        company_id=sync_company_id,
                         email_id=email_rec.id,
                         proposal_id=proposal_id,
                         filename=att_meta.filename,
@@ -424,7 +465,7 @@ class GmailSyncService:
                 # Audit log for proposal creation or update
                 if proposal_id:
                     audit = AuditLog(
-                        company_id=company_id,
+                        company_id=sync_company_id,
                         proposal_id=proposal_id,
                         action="INGESTED_FROM_GMAIL",
                         details=f"Ingested email '{norm.subject}' from {norm.sender} with {len(norm.attachments)} attachment(s).",
@@ -432,6 +473,48 @@ class GmailSyncService:
                     db.add(audit)
 
                 new_emails += 1
+
+            # Recover any unassociated actionable emails in the database
+            unassociated_stmt = select(Email).filter(
+                Email.company_id == sync_company_id,
+                Email.direction == EmailDirection.INCOMING,
+                Email.proposal_id.is_(None),
+            )
+            unassoc_emails = []
+            try:
+                unassoc_res = await db.execute(unassociated_stmt)
+                if hasattr(unassoc_res, "scalars"):
+                    scalars_obj = unassoc_res.scalars()
+                    if hasattr(scalars_obj, "all") and not asyncio.iscoroutine(scalars_obj):
+                        res_list = scalars_obj.all()
+                        if isinstance(res_list, (list, tuple)):
+                            unassoc_emails = list(res_list)
+            except Exception as e:
+                logger.warning(f"Could not query unassociated emails during sync: {e}")
+            for unassoc in unassoc_emails:
+                re_class = EmailClassifier.classify(
+                    sender=unassoc.sender_address,
+                    recipient=unassoc.recipient_address,
+                    subject=unassoc.subject or "",
+                    body=unassoc.body or "",
+                    account_email=account.email_address,
+                )
+                if re_class.is_actionable:
+                    prop_title = unassoc.subject if unassoc.subject and unassoc.subject.strip() and unassoc.subject != "No Subject" else (
+                        f"Inquiry: {unassoc.body[:40]}..." if unassoc.body else "Customer Inquiry"
+                    )
+                    recovery_prop = Proposal(
+                        company_id=sync_company_id,
+                        title=prop_title,
+                        status=ProposalStatus.RECEIVED,
+                        classification=re_class.classification.value,
+                    )
+                    db.add(recovery_prop)
+                    await db.flush()
+                    unassoc.proposal_id = recovery_prop.id
+                    unassoc.classification = re_class.classification.value
+                    new_proposals += 1
+                    created_proposal_ids.append(recovery_prop.id)
 
             # Update sync metadata on email account
             db_commit_start = time.perf_counter()

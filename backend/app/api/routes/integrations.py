@@ -1,4 +1,6 @@
 from typing import Optional
+from datetime import datetime, timezone
+import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,10 +12,12 @@ from app.core.database import get_db
 from app.core.security import MissingEncryptionKeyError, InvalidEncryptionKeyError
 from app.models.user import UserRole
 from app.platform.schemas.email_account import (
+    ConnectPersonalGmailRequest,
     EmailAccountResponse,
     GmailAuthUrlResponse,
     GmailConnectionStatusResponse,
     GmailSyncResponse,
+    SyncDurationMetrics,
 )
 from app.platform.services.gmail_oauth_service import GmailOAuthService
 from app.platform.services.gmail_sync_service import GmailSyncService
@@ -215,6 +219,42 @@ async def disconnect_account(
 
 
 @router.post(
+    "/connect-personal",
+    response_model=EmailAccountResponse,
+    summary="Connect a personal or development Gmail account directly",
+)
+async def connect_personal_account(
+    req: ConnectPersonalGmailRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthenticatedUser = Depends(RoleChecker([UserRole.ADMIN])),
+):
+    """
+    Connects a personal Gmail account (@gmail.com) or custom mailbox directly,
+    bypassing OAuth consent friction in development and enabling immediate testing.
+    Strictly forbidden in production environments.
+    """
+    from app.core.config import settings
+    if settings.ENVIRONMENT != "development":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Direct personal Gmail connection without OAuth is only permitted in local development.",
+        )
+
+    try:
+        account = await GmailOAuthService.connect_personal_account(
+            db=db,
+            company_id=current_user.company_id,
+            email_address=req.email_address,
+        )
+        return account
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+
+@router.post(
     "/refresh",
     response_model=EmailAccountResponse,
     summary="Refresh Gmail access token",
@@ -268,10 +308,19 @@ async def sync_inbox(
     - Stage B (Request Processing): RAG retrieval and Gemini draft generation executed in background tasks (or synchronously if requested).
     - Prevents concurrent duplicate sync runs (HTTP 409).
     """
+    # Validate active email account and resolve consistent company tenant ID
+    account = await GmailOAuthService.get_company_email_account(db, current_user.company_id)
+    if not account or not account.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active Gmail account connected for this company.",
+        )
+    target_company_id = account.company_id if account.company_id else current_user.company_id
+
     try:
         sync_result, created_ids = await GmailSyncService.sync_company_inbox(
             db=db,
-            company_id=current_user.company_id,
+            company_id=target_company_id,
             max_messages=max_messages,
         )
     except ValueError as exc:
@@ -281,6 +330,11 @@ async def sync_inbox(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg)
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Inbox synchronization failed: {str(exc)}",
+        )
 
     if process_in_background:
         # Stage B executed via BackgroundTasks: returns Stage A result immediately!
@@ -288,14 +342,14 @@ async def sync_inbox(
             background_tasks.add_task(
                 ProposalService.process_proposal_bg,
                 proposal_id,
-                current_user.company_id,
+                target_company_id,
             )
     else:
         # Synchronous execution for testing or batch operations
         for proposal_id in created_ids:
             await ProposalService.process_proposal_bg(
                 proposal_id,
-                current_user.company_id,
+                target_company_id,
             )
 
     return sync_result

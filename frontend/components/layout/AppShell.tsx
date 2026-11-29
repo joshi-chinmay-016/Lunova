@@ -50,8 +50,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     );
   }
 
-  // Loading state while verifying enterprise JWT session
-  if (!mounted || isLoading || (!isAuthenticated && (typeof window !== 'undefined' && !getAuthToken()))) {
+  // Loading state: only show full-screen verification on initial mounting or when no token is present and checking auth
+  const hasToken = typeof window !== 'undefined' ? (!!getAuthToken() || isAuthenticated) : false;
+  if (!mounted || (!hasToken && isLoading)) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
         <div className="flex flex-col items-center gap-3 text-center">
