@@ -31,7 +31,13 @@ export const getAuthToken = (): string | null => {
   if (typeof window !== 'undefined') {
     try {
       const stored = localStorage.getItem(TOKEN_STORAGE_KEY);
-      if (stored) {
+      // Migrate legacy dev tokens that held the outdated zero-UUID or previous user placeholder
+      if (
+        stored &&
+        !stored.includes('bHVub3ZhX2NyeXB0b2dyYXBoaWNfc2lnbmF0dXJl') &&
+        !stored.includes('MDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAy') &&
+        !stored.includes('YTc2MWE3NjEtOTdjZi00MGY4LTkyOTctNjNkM2JlMDZlOGU3')
+      ) {
         _token = stored;
         return _token;
       }
@@ -39,11 +45,19 @@ export const getAuthToken = (): string | null => {
 
     try {
       const match = document.cookie.match(new RegExp('(^|;\\s*)' + TOKEN_STORAGE_KEY + '=([^;]*)'));
-      if (match && match[2]) {
+      if (
+        match &&
+        match[2] &&
+        !match[2].includes('bHVub3ZhX2NyeXB0b2dyYXBoaWNfc2lnbmF0dXJl') &&
+        !match[2].includes('MDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAy') &&
+        !match[2].includes('YTc2MWE3NjEtOTdjZi00MGY4LTkyOTctNjNkM2JlMDZlOGU3')
+      ) {
         _token = decodeURIComponent(match[2]);
         return _token;
       }
     } catch {}
+
+    return null;
   }
   return null;
 };

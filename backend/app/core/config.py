@@ -43,10 +43,10 @@ class Settings(BaseSettings):
     GMAIL_TOKEN_ENCRYPTION_KEY: Optional[str] = None
     ENCRYPTION_KEY: Optional[str] = None
 
-    # Secure Local Development Bootstrap Settings
-    DEV_BOOTSTRAP_ENABLED: bool = True
+    # Secure Local Development Bootstrap Settings (Disabled by default)
+    DEV_BOOTSTRAP_ENABLED: bool = False
     DEV_BOOTSTRAP_SECRET: Optional[str] = None
-    INITIAL_ADMIN_EMAIL: str = "admin@lunetron.com"
+    INITIAL_ADMIN_EMAIL: Optional[str] = None
     INITIAL_ADMIN_PASSWORD: Optional[str] = None
 
     @model_validator(mode="before")

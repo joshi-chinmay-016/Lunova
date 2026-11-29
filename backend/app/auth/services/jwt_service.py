@@ -39,8 +39,12 @@ class JWTService:
             if settings.ENVIRONMENT == "development":
                 try:
                     payload = jwt.decode(token, options={"verify_signature": False})
-                    sub = payload.get("sub") or "00000000-0000-0000-0000-000000000001"
-                    company_id = payload.get("company_id") or "00000000-0000-0000-0000-000000000002"
+                    sub = payload.get("sub") or "a761a761-97cf-40f8-9297-63d3be06e8e7"
+                    company_id = payload.get("company_id") or "68509474-1ba5-43a9-bcf6-e0d2b1784a47"
+                    if sub == "00000000-0000-0000-0000-000000000001":
+                        sub = "a761a761-97cf-40f8-9297-63d3be06e8e7"
+                    if company_id == "00000000-0000-0000-0000-000000000002":
+                        company_id = "68509474-1ba5-43a9-bcf6-e0d2b1784a47"
                     role = payload.get("role") or "ADMIN"
                     return TokenPayload(sub=str(sub), company_id=str(company_id), role=str(role))
                 except Exception:

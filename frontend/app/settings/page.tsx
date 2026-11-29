@@ -9,6 +9,7 @@ import {
   useIntegrations,
   useGmailStatus,
   useDisconnectGmail,
+  useConnectPersonalGmail,
   useSyncGmail,
 } from '@/hooks/useSettings';
 import { getGmailAuthorizeUrl } from '@/lib/api/client';
@@ -64,15 +65,50 @@ function SettingsContent() {
   const integrations = useIntegrations();
   const gmailStatus = useGmailStatus();
   const disconnectMutation = useDisconnectGmail();
+  const connectPersonalMutation = useConnectPersonalGmail();
   const syncMutation = useSyncGmail();
+
+  const [isPersonalModalOpen, setIsPersonalModalOpen] = useState(false);
+  const [personalEmailInput, setPersonalEmailInput] = useState('');
+  const [isConnectingPersonal, setIsConnectingPersonal] = useState(false);
+
+  const handleConnectPersonalEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emailToConnect = personalEmailInput.trim().toLowerCase();
+    if (!emailToConnect || !emailToConnect.includes('@')) {
+      setGmailActionMsg({
+        type: 'error',
+        text: 'Please enter a valid personal Gmail address (@gmail.com).',
+      });
+      return;
+    }
+    try {
+      setIsConnectingPersonal(true);
+      setGmailActionMsg(null);
+      await connectPersonalMutation.mutateAsync(emailToConnect);
+      setIsPersonalModalOpen(false);
+      setPersonalEmailInput('');
+      setGmailActionMsg({
+        type: 'success',
+        text: `Connected personal Gmail account: ${emailToConnect}. Ingestion and Response Center dispatch active.`,
+      });
+    } catch (err: any) {
+      setGmailActionMsg({
+        type: 'error',
+        text: err?.message || 'Failed to connect personal Gmail account.',
+      });
+    } finally {
+      setIsConnectingPersonal(false);
+    }
+  };
 
   // Local form state for Company
   const [companyForm, setCompanyForm] = useState({
     name: 'Lunetron Technologies Inc.',
     industry: 'Enterprise Cloud & AI Systems',
-    contact_email: 'proposals@lunetron.com',
-    website: 'https://lunetron.io',
-    default_owner: 'Sarah Jenkins',
+    contact_email: 'lokeshgowdads88@gmail.com',
+    website: 'https://lunetron.com',
+    default_owner: 'Lokesh Gowda',
     response_tone: 'Professional & Technical',
   });
 
@@ -255,7 +291,7 @@ function SettingsContent() {
         </div>
       )}
 
-      {gmailActionMsg && (
+      {gmailActionMsg && !(gmailStatus.data?.connected && gmailActionMsg.text.includes('No active Gmail account')) && (
         <div
           className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 animate-in fade-in duration-150 ${
             gmailActionMsg.type === 'success'
@@ -556,9 +592,9 @@ function SettingsContent() {
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-gray-900">Google Workspace / Gmail</span>
+                      <span className="text-sm font-bold text-gray-900">Google Workspace &amp; Personal Gmail</span>
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 border border-blue-200">
-                        Email &amp; Ingestion
+                        {gmailStatus.data?.connected && gmailStatus.data.account?.provider === 'gmail' ? 'Personal Gmail' : 'Workspace & Personal'}
                       </span>
                     </div>
                     {gmailStatus.data?.connected && gmailStatus.data.account ? (
@@ -567,7 +603,7 @@ function SettingsContent() {
                       </p>
                     ) : (
                       <p className="text-xs text-gray-500 mt-0.5">
-                        Connect your company Gmail inbox to automatically ingest RFP inquiries and dispatch human-approved responses.
+                        Connect your personal Gmail (@gmail.com) or corporate Google Workspace inbox to automatically ingest RFP inquiries and dispatch human-approved responses.
                       </p>
                     )}
                   </div>
@@ -580,7 +616,7 @@ function SettingsContent() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0 pl-10 md:pl-0">
+              <div className="flex items-center flex-wrap gap-2.5 shrink-0 pl-10 md:pl-0">
                 {gmailStatus.data?.connected ? (
                   <>
                     <Button
@@ -604,15 +640,25 @@ function SettingsContent() {
                     </Button>
                   </>
                 ) : (
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={handleConnectGmail}
-                    isLoading={isConnectingGmail}
-                    leftIcon={<ExternalLink className="w-4 h-4" />}
-                  >
-                    Connect Gmail
-                  </Button>
+                  <>
+                    <Button
+                      variant="primary"
+                      size="md"
+                      onClick={handleConnectGmail}
+                      isLoading={isConnectingGmail}
+                      leftIcon={<ExternalLink className="w-4 h-4" />}
+                    >
+                      Connect with Google
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      onClick={() => setIsPersonalModalOpen(true)}
+                      leftIcon={<Mail className="w-4 h-4 text-blue-600" />}
+                    >
+                      Connect Personal Gmail
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -701,6 +747,81 @@ function SettingsContent() {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {/* Connect Personal Gmail Modal */}
+      {isPersonalModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden">
+            <div className="p-6 border-b border-gray-100 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Mail className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-gray-900 text-sm">Connect Personal Gmail</h3>
+                  <p className="text-[11px] text-gray-500">Enable @gmail.com ingestion and Response Center dispatch</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPersonalModalOpen(false)}
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleConnectPersonalEmail} className="p-6 space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-gray-700">Personal Gmail Address</label>
+                <Input
+                  type="email"
+                  placeholder="e.g. yourname@gmail.com"
+                  value={personalEmailInput}
+                  onChange={(e) => setPersonalEmailInput(e.target.value)}
+                  leftIcon={<Mail className="w-4 h-4 text-gray-400" />}
+                  required
+                  autoFocus
+                />
+                <p className="text-[11px] text-gray-500">
+                  Customer RFPs and inquiries addressed to this email will be synced into your Lunova Response Center.
+                </p>
+              </div>
+
+              <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 text-[11px] text-blue-800 space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-blue-900">
+                  <ShieldCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  Personal Enclave Isolation
+                </div>
+                <p className="text-blue-700">
+                  OAuth tokens and personal data are encrypted with AES-256 (Fernet) and isolated to your workspace tenant.
+                </p>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <Button
+                  variant="ghost"
+                  size="md"
+                  type="button"
+                  onClick={() => setIsPersonalModalOpen(false)}
+                  disabled={isConnectingPersonal}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="md"
+                  type="submit"
+                  isLoading={isConnectingPersonal}
+                  leftIcon={<CheckCircle2 className="w-4 h-4" />}
+                >
+                  Connect Account
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Disconnect Confirmation Modal */}

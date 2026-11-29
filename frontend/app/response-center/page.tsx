@@ -63,17 +63,20 @@ export default function ResponseCenterPage() {
     queryKey: ['proposals'],
     queryFn: fetchProposals,
     refetchInterval: 10000,
+    staleTime: 1000 * 15,
   });
 
   const { data: metrics, refetch: refetchMetrics } = useQuery({
     queryKey: ['responseCenterMetrics'],
     queryFn: fetchResponseCenterMetrics,
     refetchInterval: 10000,
+    staleTime: 1000 * 15,
   });
 
   const { data: gmailStatus } = useQuery({
-    queryKey: ['gmailStatus'],
+    queryKey: ['integrations', 'gmail', 'status'],
     queryFn: fetchGmailStatus,
+    staleTime: 1000 * 30,
   });
 
   // Selected proposal detail query
@@ -81,14 +84,36 @@ export default function ResponseCenterPage() {
     queryKey: ['proposalDetail', selectedProposalId],
     queryFn: () => fetchProposalDetail(selectedProposalId!),
     enabled: !!selectedProposalId,
+    staleTime: 1000 * 30,
   });
 
-  // Select first proposal by default when loaded
+  // Filter proposals
+  const filteredProposals = proposals.filter((p) => {
+    if (activeTab === 'all') return true;
+    if (activeTab === 'review')
+      return (
+        p.status === 'REVIEW_REQUIRED' ||
+        p.status === 'NEEDS_ADMIN_REVIEW' ||
+        p.status === 'DRAFT_GENERATED' ||
+        p.status === 'UNDER_REVIEW'
+      );
+    if (activeTab === 'approved') return p.status === 'APPROVED';
+    if (activeTab === 'sent') return p.status === 'SENT' || p.status === 'SENDING';
+    if (activeTab === 'needs_info') return p.status === 'NEEDS_INFORMATION';
+    return true;
+  });
+
+  // Select first proposal by default when loaded or when tab filter changes
   useEffect(() => {
-    if (!selectedProposalId && proposals.length > 0) {
-      setSelectedProposalId(proposals[0].id);
+    if (filteredProposals.length > 0) {
+      const isCurrentInFiltered = filteredProposals.some((p) => p.id === selectedProposalId);
+      if (!isCurrentInFiltered) {
+        setSelectedProposalId(filteredProposals[0].id);
+      }
+    } else {
+      setSelectedProposalId(null);
     }
-  }, [proposals, selectedProposalId]);
+  }, [activeTab, filteredProposals, selectedProposalId]);
 
   // Sync draft state with selected proposal
   useEffect(() => {
@@ -221,16 +246,6 @@ export default function ResponseCenterPage() {
     },
   });
 
-  // Filter proposals
-  const filteredProposals = proposals.filter((p) => {
-    if (activeTab === 'all') return true;
-    if (activeTab === 'review') return p.status === 'REVIEW_REQUIRED' || p.status === 'NEEDS_ADMIN_REVIEW' || p.status === 'DRAFT_GENERATED';
-    if (activeTab === 'approved') return p.status === 'APPROVED';
-    if (activeTab === 'sent') return p.status === 'SENT';
-    if (activeTab === 'needs_info') return p.status === 'NEEDS_INFORMATION';
-    return true;
-  });
-
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'APPROVED':
@@ -332,75 +347,151 @@ export default function ResponseCenterPage() {
         </div>
       )}
 
-      {/* KPI Metrics Cards */}
+      {/* KPI Metrics Cards - Clickable Interactive Filters */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <Card className="p-4 bg-white border-gray-200 shadow-sm">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Total Ingested</p>
-          <p className="text-2xl font-bold text-gray-900 mt-1">{metrics?.total_inbox ?? proposals.length}</p>
-        </Card>
-        <Card className="p-4 bg-white border-gray-200 shadow-sm">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Customer Requests</p>
-          <p className="text-2xl font-bold text-blue-600 mt-1">{metrics?.customer_requests ?? proposals.length}</p>
-        </Card>
-        <Card className="p-4 bg-white border-gray-200 shadow-sm">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Drafts Generated</p>
-          <p className="text-2xl font-bold text-purple-600 mt-1">{metrics?.drafts_generated ?? 0}</p>
-        </Card>
-        <Card className="p-4 bg-white border-gray-200 shadow-sm">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Awaiting Review</p>
-          <p className="text-2xl font-bold text-amber-600 mt-1">{metrics?.awaiting_review ?? 0}</p>
-        </Card>
-        <Card className="p-4 bg-white border-gray-200 shadow-sm">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Approved</p>
-          <p className="text-2xl font-bold text-emerald-600 mt-1">{metrics?.approved ?? 0}</p>
-        </Card>
-        <Card className="p-4 bg-white border-gray-200 shadow-sm">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Sent / Replied</p>
-          <p className="text-2xl font-bold text-sky-600 mt-1">{metrics?.sent ?? 0}</p>
-        </Card>
+        <button
+          type="button"
+          onClick={() => setActiveTab('all')}
+          className={`p-4 rounded-xl text-left border shadow-xs transition-all cursor-pointer ${
+            activeTab === 'all'
+              ? 'bg-blue-50/80 border-blue-400 ring-2 ring-blue-500 shadow-sm'
+              : 'bg-white border-gray-200 hover:border-blue-300 hover:shadow-xs'
+          }`}
+        >
+          <div className="flex items-center justify-between text-gray-500 mb-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Total Ingested</span>
+            <Inbox className="w-4 h-4 text-gray-400" />
+          </div>
+          <p className="text-2xl font-bold text-gray-900">{metrics?.total_inbox ?? proposals.length}</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('all')}
+          className={`p-4 rounded-xl text-left border shadow-xs transition-all cursor-pointer ${
+            activeTab === 'all'
+              ? 'bg-blue-50/80 border-blue-400 ring-2 ring-blue-500 shadow-sm'
+              : 'bg-white border-gray-200 hover:border-blue-300 hover:shadow-xs'
+          }`}
+        >
+          <div className="flex items-center justify-between text-gray-500 mb-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Customer Requests</span>
+            <Mail className="w-4 h-4 text-blue-500" />
+          </div>
+          <p className="text-2xl font-bold text-blue-600">{metrics?.customer_requests ?? proposals.length}</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('review')}
+          className={`p-4 rounded-xl text-left border shadow-xs transition-all cursor-pointer ${
+            activeTab === 'review'
+              ? 'bg-purple-50/80 border-purple-400 ring-2 ring-purple-500 shadow-sm'
+              : 'bg-white border-gray-200 hover:border-purple-300 hover:shadow-xs'
+          }`}
+        >
+          <div className="flex items-center justify-between text-gray-500 mb-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Drafts Generated</span>
+            <Sparkles className="w-4 h-4 text-purple-500" />
+          </div>
+          <p className="text-2xl font-bold text-purple-600">{metrics?.drafts_generated ?? 0}</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('review')}
+          className={`p-4 rounded-xl text-left border shadow-xs transition-all cursor-pointer ${
+            activeTab === 'review'
+              ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-500 shadow-sm'
+              : 'bg-white border-gray-200 hover:border-amber-300 hover:shadow-xs'
+          }`}
+        >
+          <div className="flex items-center justify-between text-gray-500 mb-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Awaiting Review</span>
+            <Clock className="w-4 h-4 text-amber-500" />
+          </div>
+          <p className="text-2xl font-bold text-amber-600">{metrics?.awaiting_review ?? 0}</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('approved')}
+          className={`p-4 rounded-xl text-left border shadow-xs transition-all cursor-pointer ${
+            activeTab === 'approved'
+              ? 'bg-emerald-50/80 border-emerald-400 ring-2 ring-emerald-500 shadow-sm'
+              : 'bg-white border-gray-200 hover:border-emerald-300 hover:shadow-xs'
+          }`}
+        >
+          <div className="flex items-center justify-between text-gray-500 mb-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Approved</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+          </div>
+          <p className="text-2xl font-bold text-emerald-600">{metrics?.approved ?? 0}</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('sent')}
+          className={`p-4 rounded-xl text-left border shadow-xs transition-all cursor-pointer ${
+            activeTab === 'sent'
+              ? 'bg-sky-50/80 border-sky-400 ring-2 ring-sky-500 shadow-sm'
+              : 'bg-white border-gray-200 hover:border-sky-300 hover:shadow-xs'
+          }`}
+        >
+          <div className="flex items-center justify-between text-gray-500 mb-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Sent / Replied</span>
+            <Send className="w-4 h-4 text-sky-500" />
+          </div>
+          <p className="text-2xl font-bold text-sky-600">{metrics?.sent ?? 0}</p>
+        </button>
       </div>
 
       {/* Filter Navigation Tabs */}
       <div className="flex border-b border-gray-200 gap-6 text-sm">
         <button
           onClick={() => setActiveTab('all')}
-          className={`pb-3 font-semibold transition-colors border-b-2 ${
+          className={`pb-3 font-semibold transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
             activeTab === 'all' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'
           }`}
         >
-          All Messages ({proposals.length})
+          <Inbox className="w-4 h-4" />
+          <span>All Messages ({proposals.length})</span>
         </button>
         <button
           onClick={() => setActiveTab('review')}
-          className={`pb-3 font-semibold transition-colors border-b-2 ${
+          className={`pb-3 font-semibold transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
             activeTab === 'review' ? 'border-amber-500 text-amber-600' : 'border-transparent text-gray-500 hover:text-gray-700'
           }`}
         >
-          Awaiting Review ({proposals.filter((p) => p.status === 'REVIEW_REQUIRED' || p.status === 'NEEDS_ADMIN_REVIEW' || p.status === 'DRAFT_GENERATED').length})
+          <Clock className="w-4 h-4" />
+          <span>Awaiting Review ({proposals.filter((p) => p.status === 'REVIEW_REQUIRED' || p.status === 'NEEDS_ADMIN_REVIEW' || p.status === 'DRAFT_GENERATED' || p.status === 'UNDER_REVIEW').length})</span>
         </button>
         <button
           onClick={() => setActiveTab('needs_info')}
-          className={`pb-3 font-semibold transition-colors border-b-2 ${
+          className={`pb-3 font-semibold transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
             activeTab === 'needs_info' ? 'border-red-500 text-red-600' : 'border-transparent text-gray-500 hover:text-gray-700'
           }`}
         >
-          Needs Info ({proposals.filter((p) => p.status === 'NEEDS_INFORMATION').length})
+          <HelpCircle className="w-4 h-4" />
+          <span>Needs Info ({proposals.filter((p) => p.status === 'NEEDS_INFORMATION').length})</span>
         </button>
         <button
           onClick={() => setActiveTab('approved')}
-          className={`pb-3 font-semibold transition-colors border-b-2 ${
+          className={`pb-3 font-semibold transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
             activeTab === 'approved' ? 'border-emerald-600 text-emerald-600' : 'border-transparent text-gray-500 hover:text-gray-700'
           }`}
         >
-          Approved ({proposals.filter((p) => p.status === 'APPROVED').length})
+          <CheckCircle2 className="w-4 h-4" />
+          <span>Approved ({proposals.filter((p) => p.status === 'APPROVED').length})</span>
         </button>
         <button
           onClick={() => setActiveTab('sent')}
-          className={`pb-3 font-semibold transition-colors border-b-2 ${
+          className={`pb-3 font-semibold transition-colors border-b-2 flex items-center gap-1.5 cursor-pointer ${
             activeTab === 'sent' ? 'border-sky-600 text-sky-600' : 'border-transparent text-gray-500 hover:text-gray-700'
           }`}
         >
-          Dispatched ({proposals.filter((p) => p.status === 'SENT').length})
+          <Send className="w-4 h-4" />
+          <span>Dispatched ({proposals.filter((p) => p.status === 'SENT' || p.status === 'SENDING').length})</span>
         </button>
       </div>
 
@@ -642,16 +733,28 @@ export default function ResponseCenterPage() {
                           </>
                         )}
 
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          className="bg-blue-600 hover:bg-blue-700 text-white font-bold"
-                          onClick={() => setIsSendDialogOpen(true)}
-                          disabled={proposalDetail.status === 'SENT' || proposalDetail.status === 'SENDING'}
-                          leftIcon={<Send className="w-4 h-4" />}
-                        >
-                          {proposalDetail.status === 'APPROVED' ? 'Send Reply to Client' : 'Approve & Send Reply'}
-                        </Button>
+                        {proposalDetail.status === 'SENT' ? (
+                          <div className="px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-2 shadow-xs">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                            <span>Dispatched to Customer via Gmail</span>
+                          </div>
+                        ) : proposalDetail.status === 'SENDING' ? (
+                          <div className="px-3.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800 flex items-center gap-2 shadow-xs">
+                            <RefreshCw className="w-4 h-4 text-amber-600 animate-spin" />
+                            <span>Dispatching via Gmail API...</span>
+                          </div>
+                        ) : (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            className="bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                            onClick={() => setIsSendDialogOpen(true)}
+                            isLoading={sendMutation.isPending}
+                            leftIcon={<Send className="w-4 h-4" />}
+                          >
+                            {proposalDetail.status === 'APPROVED' ? 'Send Reply to Client' : 'Approve & Send Reply'}
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </div>

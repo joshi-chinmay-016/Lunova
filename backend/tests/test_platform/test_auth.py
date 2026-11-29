@@ -130,6 +130,9 @@ async def test_auth_bootstrap_in_development_and_production(monkeypatch):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             # 1. Development bootstrap
             monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+            monkeypatch.setattr(settings, "DEV_BOOTSTRAP_ENABLED", True)
+            monkeypatch.setattr(settings, "INITIAL_ADMIN_EMAIL", "admin@lunetron.com")
+            monkeypatch.setattr(settings, "INITIAL_ADMIN_PASSWORD", "lunetron2026!")
             res_dev = await client.post("/api/v1/auth/bootstrap")
             assert res_dev.status_code == 200
             data = res_dev.json()
@@ -190,6 +193,8 @@ async def test_auth_bootstrap_security_controls(monkeypatch):
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+            monkeypatch.setattr(settings, "INITIAL_ADMIN_EMAIL", "admin@lunetron.com")
+            monkeypatch.setattr(settings, "INITIAL_ADMIN_PASSWORD", "lunetron2026!")
 
             # 1. Blocked when DEV_BOOTSTRAP_ENABLED is False
             monkeypatch.setattr(settings, "DEV_BOOTSTRAP_ENABLED", False)
@@ -218,5 +223,51 @@ async def test_auth_bootstrap_security_controls(monkeypatch):
             assert "access_token" in res_valid.json()
             # Verified: existing password was NOT modified
             assert user.hashed_password == existing_hash
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+async def test_register_grants_only_member_role():
+    """Verify public registration strictly grants MEMBER role and never grants ADMIN privileges."""
+    company_id = uuid4()
+    company = Company(id=company_id, name="Acme Corp")
+
+    mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db.commit = AsyncMock()
+    mock_db.flush = AsyncMock()
+    mock_db.refresh = AsyncMock()
+
+    # User query returns None (email not taken), company query returns company
+    mock_res_user = MagicMock()
+    mock_res_user.scalar_one_or_none.return_value = None
+
+    mock_res_company = MagicMock()
+    mock_res_company.scalar_one_or_none.return_value = company
+
+    mock_db.execute.side_effect = [mock_res_user, mock_res_company]
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            payload = {
+                "email": "new.member@acme.com",
+                "password": "StrongMemberPassword123!",
+                "name": "Jane Member",
+                "company_name": "Acme Corp",
+            }
+            res = await client.post("/api/v1/auth/register", json=payload)
+            assert res.status_code == 200
+            data = res.json()
+            assert "access_token" in data
+            # Must strictly be MEMBER, never ADMIN
+            assert data["user"]["role"] == "MEMBER"
+            assert data["user"]["role"] != "ADMIN"
+            assert data["user"]["email"] == "new.member@acme.com"
+
+            # Check that User added to DB was initialized with UserRole.MEMBER
+            added_user = mock_db.add.call_args_list[-1][0][0]
+            assert added_user.role == UserRole.MEMBER
     finally:
         app.dependency_overrides.pop(get_db, None)

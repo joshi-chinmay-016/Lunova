@@ -1,8 +1,27 @@
 # Environments & Secrets
 .env
-.env*.local
+.env.*
+*.env
+*.env.*
 *.pem
 *.key
+*.p12
+*.pfx
+*.pkcs12
+*.crt
+*.cer
+id_rsa*
+id_ed25519*
+*client_secret*.json
+credentials.json
+token.json
+*token_cache*.json
+*.secret
+secrets/
+
+# Keep safe environment templates
+!.env.example
+!.env.template
 
 # Python
 __pycache__/

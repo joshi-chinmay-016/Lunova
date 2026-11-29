@@ -63,7 +63,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     onSuccess: (data) => {
       setTokenState(data.access_token);
       queryClient.setQueryData(['auth', 'me', data.access_token], data.user);
-      queryClient.invalidateQueries();
+      queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== 'auth',
+      });
     },
   });
 
@@ -72,7 +74,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     onSuccess: (data) => {
       setTokenState(data.access_token);
       queryClient.setQueryData(['auth', 'me', data.access_token], data.user);
-      queryClient.invalidateQueries();
+      queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== 'auth',
+      });
     },
   });
 
@@ -81,7 +85,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     onSuccess: (data) => {
       setTokenState(data.access_token);
       queryClient.setQueryData(['auth', 'me', data.access_token], data.user);
-      queryClient.invalidateQueries();
+      queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== 'auth',
+      });
     },
   });
 
