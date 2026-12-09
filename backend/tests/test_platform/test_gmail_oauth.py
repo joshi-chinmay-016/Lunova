@@ -971,3 +971,46 @@ def test_migration_006_metadata():
     assert mig.down_revision == "005_add_email_accounts"
     assert callable(mig.upgrade)
     assert callable(mig.downgrade)
+
+
+@pytest.mark.asyncio
+async def test_authorize_uses_admin_login_hint_and_switch_account_option(async_client):
+    """Verify /authorize pre-selects the signed-in admin's email by default and supports switching accounts."""
+    company_id = uuid.uuid4()
+    admin_id = uuid.uuid4()
+    admin_user = User(
+        id=admin_id,
+        company_id=company_id,
+        email="admin.user@lunetron.ai",
+        name="Admin",
+        role=UserRole.ADMIN,
+    )
+
+    mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_user_res = MagicMock()
+    mock_user_res.scalar_one_or_none.return_value = admin_user
+    mock_db.execute.return_value = mock_user_res
+    app.dependency_overrides[get_db] = lambda: mock_db
+
+    try:
+        admin_headers = create_auth_headers(admin_id, company_id, UserRole.ADMIN)
+
+        # Default connect: includes login_hint from admin's login email
+        resp_default = await async_client.get("/api/v1/integrations/gmail/authorize", headers=admin_headers)
+        assert resp_default.status_code == 200
+        url_default = resp_default.json()["authorization_url"]
+        assert "login_hint=admin.user%40lunetron.ai" in url_default
+        assert "prompt=consent" in url_default
+
+        # Switch account: omits login_hint and uses select_account
+        resp_switch = await async_client.get(
+            "/api/v1/integrations/gmail/authorize?switch_account=true",
+            headers=admin_headers,
+        )
+        assert resp_switch.status_code == 200
+        url_switch = resp_switch.json()["authorization_url"]
+        assert "login_hint=" not in url_switch
+        assert "select_account" in url_switch
+    finally:
+        app.dependency_overrides.pop(get_db, None)

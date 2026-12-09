@@ -38,7 +38,7 @@ class IntelligenceConfig:
     # LLM & Embedding Provider settings
     llm_provider: str = os.getenv("LLM_PROVIDER", "mock")
     gemini_api_key: Optional[str] = os.getenv("GEMINI_API_KEY", None)
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     gemini_embedding_model: str = os.getenv("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
     embedding_provider: str = os.getenv("EMBEDDING_PROVIDER", "mock")
     max_proposal_input_chars: int = int(os.getenv("MAX_PROPOSAL_INPUT_CHARS", str(DEFAULT_MAX_PROPOSAL_CHARS)))

@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useProposals } from '@/hooks/useProposals';
 import { useKnowledge } from '@/hooks/useKnowledge';
+import { useAuth } from '@/hooks/useAuth';
 import { Card, CardHeader, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -37,11 +38,19 @@ import { Proposal, ProposalStatus } from '@/types/proposal';
 type PipelineFilter = 'ALL' | 'NEW' | 'ANALYZING' | 'AI_DRAFTED' | 'UNDER_REVIEW' | 'APPROVED';
 
 export default function OperationsDashboard() {
+  const { user } = useAuth();
   const { data: proposals, isLoading, error, refetch, isRefetching } = useProposals();
   const { data: documents } = useKnowledge();
 
   const [activePipelineFilter, setActivePipelineFilter] = useState<PipelineFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const greetingText = (() => {
+    const hour = new Date().getHours();
+    const prefix = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    const firstName = user?.name?.trim().split(/\s+/)[0] || user?.email?.split('@')[0] || 'Admin';
+    return `${prefix}, ${firstName}`;
+  })();
 
   // Skeletons
   if (isLoading) {
@@ -74,12 +83,19 @@ export default function OperationsDashboard() {
     );
   }
 
-  // Derived real metrics
+  // Derived real metrics aligned with backend ProposalStatus values
   const totalCount = proposals.length;
-  const underReviewList = proposals.filter((p) => p.status === 'UNDER_REVIEW');
-  const analyzingList = proposals.filter((p) => p.status === 'ANALYZING' || p.status === 'NEW');
-  const approvedList = proposals.filter((p) => p.status === 'APPROVED');
-  const aiDraftedList = proposals.filter((p) => p.status === 'AI_DRAFTED');
+  const newStatuses = ['NEW', 'RECEIVED'];
+  const analyzingStatuses = ['ANALYZING', 'PROCESSING'];
+  const aiDraftedStatuses = ['AI_DRAFTED', 'DRAFT_GENERATED', 'NEEDS_INFORMATION'];
+  const underReviewStatuses = ['UNDER_REVIEW', 'REVIEW_REQUIRED', 'NEEDS_ADMIN_REVIEW'];
+  const approvedStatuses = ['APPROVED', 'SENT'];
+
+  const receivedList = proposals.filter((p) => newStatuses.includes(p.status));
+  const analyzingList = proposals.filter((p) => analyzingStatuses.includes(p.status));
+  const aiDraftedList = proposals.filter((p) => aiDraftedStatuses.includes(p.status));
+  const underReviewList = proposals.filter((p) => underReviewStatuses.includes(p.status));
+  const approvedList = proposals.filter((p) => approvedStatuses.includes(p.status));
 
   // Attention Items (real actionable items)
   const attentionItems: Array<{
@@ -95,7 +111,7 @@ export default function OperationsDashboard() {
 
   proposals.forEach((p) => {
     // 1. Awaiting Human Review
-    if (p.status === 'UNDER_REVIEW') {
+    if (underReviewStatuses.includes(p.status)) {
       attentionItems.push({
         id: `att-rev-${p.id}`,
         type: 'REVIEW_REQUIRED',
@@ -142,14 +158,14 @@ export default function OperationsDashboard() {
     {
       id: 'NEW',
       label: 'Received',
-      count: proposals.filter((p) => p.status === 'NEW').length,
+      count: receivedList.length,
       description: 'Inbound requests',
       dotColor: 'bg-blue-400',
     },
     {
       id: 'ANALYZING',
       label: 'Analyzing',
-      count: proposals.filter((p) => p.status === 'ANALYZING').length,
+      count: analyzingList.length,
       description: 'Requirement extraction',
       dotColor: 'bg-amber-400',
     },
@@ -169,16 +185,22 @@ export default function OperationsDashboard() {
     },
     {
       id: 'APPROVED',
-      label: 'Approved',
+      label: 'Approved / Sent',
       count: approvedList.length,
-      description: 'Ready to dispatch',
+      description: 'Approved or dispatched',
       dotColor: 'bg-emerald-500',
     },
   ];
 
   // Filtered proposal list for table
   const filteredProposals = proposals.filter((p) => {
-    const matchesFilter = activePipelineFilter === 'ALL' || p.status === activePipelineFilter;
+    const matchesFilter =
+      activePipelineFilter === 'ALL' ||
+      (activePipelineFilter === 'NEW' && newStatuses.includes(p.status)) ||
+      (activePipelineFilter === 'ANALYZING' && analyzingStatuses.includes(p.status)) ||
+      (activePipelineFilter === 'AI_DRAFTED' && aiDraftedStatuses.includes(p.status)) ||
+      (activePipelineFilter === 'UNDER_REVIEW' && underReviewStatuses.includes(p.status)) ||
+      (activePipelineFilter === 'APPROVED' && approvedStatuses.includes(p.status));
     const matchesSearch =
       !searchQuery.trim() ||
       p.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -194,7 +216,7 @@ export default function OperationsDashboard() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-ink">
-              Good afternoon, Sarah
+              {greetingText}
             </h1>
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-subtle text-brand border border-brand-border">
               Enterprise

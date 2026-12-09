@@ -340,3 +340,43 @@ async def test_stage_b_gemini_timeout_handling(company_a_id):
 
     assert proposal.status == ProposalStatus.FAILED
     mock_db.commit.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sync_history_empty_still_checks_recent_inbox(company_a_id, active_account, mock_storage):
+    """Scenario: When history API returns 0 records (e.g. cursor jumped ahead), sync checks recent INBOX messages."""
+    active_account.history_id = "99999"
+
+    mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db.commit = AsyncMock()
+    mock_res = MagicMock()
+    mock_res.scalars.return_value.first.return_value = None
+    mock_db.execute.return_value = mock_res
+
+    mock_client = MockGmailClient()
+    mock_client.add_message(
+        message_id="msg_missed_by_history",
+        sender="buyer@acme.com",
+        subject="New RFP Inquiry",
+        body_text="Please share proposal for web platform setup.",
+        history_id="99990",
+    )
+    # Simulate history endpoint returning 0 records even though an inbox message exists
+    mock_client.list_history = lambda start_history_id, max_results=100, page_token=None: {
+        "historyId": "99999",
+        "history": [],
+    }
+
+    with patch("app.platform.services.gmail_oauth_service.GmailOAuthService.get_company_email_account", return_value=active_account):
+        result, created_ids = await GmailSyncService.sync_company_inbox(
+            db=mock_db,
+            company_id=company_a_id,
+            custom_client=mock_client,
+            attachment_storage=mock_storage,
+        )
+
+    assert result.new_emails_count == 1
+    assert result.proposals_created_count == 1
+    assert len(created_ids) == 1
+    assert active_account.history_id == "99999"

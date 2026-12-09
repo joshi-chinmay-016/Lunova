@@ -176,7 +176,7 @@ class GmailSyncService:
                                     seen_ids.add(m_id)
                                     stubs.append({"id": m_id, "threadId": msg_item.get("threadId")})
 
-                    message_stubs = stubs[:max_messages]
+                    message_stubs = list(reversed(stubs))[:max_messages]
                     latest_history_id = str(history_resp.get("historyId") or account.history_id)
                     sync_strategy = "history"
                     logger.info(
@@ -184,6 +184,26 @@ class GmailSyncService:
                         len(message_stubs),
                         account.history_id,
                     )
+                    # If history had no added messages or overflowed max_messages, check latest INBOX
+                    # messages directly so newer emails are never skipped by a moved history cursor.
+                    if not message_stubs or len(stubs) > max_messages:
+                        try:
+                            inbox_start = time.perf_counter()
+                            recent_stubs = await asyncio.to_thread(
+                                client.list_messages,
+                                query="label:INBOX",
+                                max_results=max_messages,
+                            )
+                            gmail_api_fetch_duration += (time.perf_counter() - inbox_start) * 1000
+                            existing_stub_ids = {s.get("id") for s in message_stubs if s.get("id")}
+                            for r_stub in recent_stubs:
+                                r_id = r_stub.get("id")
+                                if r_id and r_id not in existing_stub_ids:
+                                    existing_stub_ids.add(r_id)
+                                    message_stubs.append(r_stub)
+                            message_stubs = message_stubs[:max_messages]
+                        except Exception as inbox_exc:
+                            logger.warning(f"Supplemental INBOX scan failed during history sync: {inbox_exc}")
                 except (ValueError, RuntimeError) as exc:
                     logger.info(
                         "History ID %s expired or invalid (%s). Falling back to full inbox scan.",
@@ -192,7 +212,7 @@ class GmailSyncService:
                     )
                     sync_strategy = "fallback_full_scan"
 
-            if not message_stubs and sync_strategy != "history":
+            if not message_stubs:
                 try:
                     list_start = time.perf_counter()
                     message_stubs = await asyncio.to_thread(
@@ -213,6 +233,7 @@ class GmailSyncService:
             failed_messages = 0
             created_proposal_ids: List[UUID] = []
 
+            new_stubs_to_fetch: List[str] = []
             for stub in message_stubs:
                 messages_examined += 1
                 msg_id = stub.get("id")
@@ -258,6 +279,7 @@ class GmailSyncService:
                             title=prop_title,
                             status=ProposalStatus.RECEIVED,
                             classification=re_class.classification.value,
+                            created_at=existing.created_at or datetime.now(timezone.utc),
                         )
                         db.add(recovery_prop)
                         await db.flush()
@@ -270,21 +292,63 @@ class GmailSyncService:
                         skipped_dupes += 1
                         continue
 
-                # Retrieve full message via threadpool
-                try:
-                    msg_fetch_start = time.perf_counter()
-                    raw_msg = await asyncio.to_thread(client.get_message, msg_id)
-                    gmail_api_fetch_duration += (time.perf_counter() - msg_fetch_start) * 1000
+                new_stubs_to_fetch.append(msg_id)
 
+            # Concurrently fetch full message payloads for uningested messages (bounded to 5 threads)
+            fetched_payloads: Dict[str, dict] = {}
+            if new_stubs_to_fetch:
+                msg_fetch_start = time.perf_counter()
+                if len(new_stubs_to_fetch) == 1:
+                    m_id = new_stubs_to_fetch[0]
+                    try:
+                        fetched_payloads[m_id] = await asyncio.to_thread(client.get_message, m_id)
+                    except Exception as exc:
+                        logger.warning(f"Could not retrieve Gmail message {m_id}: {exc}")
+                        failed_messages += 1
+                else:
+                    sem = asyncio.Semaphore(5)
+
+                    async def _fetch_one(m_id: str):
+                        async with sem:
+                            try:
+                                raw = await asyncio.to_thread(client.get_message, m_id)
+                                return m_id, raw, None
+                            except Exception as exc:
+                                return m_id, None, exc
+
+                    results = await asyncio.gather(*(_fetch_one(m_id) for m_id in new_stubs_to_fetch))
+                    for m_id, raw, err in results:
+                        if err is not None:
+                            logger.warning(f"Could not retrieve Gmail message {m_id}: {err}")
+                            failed_messages += 1
+                        elif raw is not None:
+                            fetched_payloads[m_id] = raw
+                gmail_api_fetch_duration += (time.perf_counter() - msg_fetch_start) * 1000
+
+            for msg_id in new_stubs_to_fetch:
+                if msg_id not in fetched_payloads:
+                    continue
+
+                # Normalize message payload
+                try:
+                    raw_msg = fetched_payloads[msg_id]
                     norm_start = time.perf_counter()
                     norm: NormalizedEmailMessage = GmailMessageNormalizer.normalize_message(raw_msg)
                     message_normalization_duration += (time.perf_counter() - norm_start) * 1000
 
                     msg_history_id = raw_msg.get("historyId")
                     if msg_history_id:
-                        latest_history_id = str(msg_history_id)
+                        msg_hist_str = str(msg_history_id)
+                        if not latest_history_id or (
+                            msg_hist_str.isdigit()
+                            and str(latest_history_id).isdigit()
+                            and int(msg_hist_str) > int(latest_history_id)
+                        ):
+                            latest_history_id = msg_hist_str
+                        elif not str(latest_history_id).isdigit():
+                            latest_history_id = msg_hist_str
                 except Exception as exc:
-                    logger.warning(f"Could not retrieve or normalize Gmail message {msg_id}: {exc}")
+                    logger.warning(f"Could not normalize Gmail message {msg_id}: {exc}")
                     failed_messages += 1
                     continue
 
@@ -343,6 +407,7 @@ class GmailSyncService:
                             title=proposal_title,
                             status=ProposalStatus.RECEIVED,
                             classification=classification_res.classification.value,
+                            created_at=norm.received_at,
                         )
                         db.add(proposal)
                         await db.flush()

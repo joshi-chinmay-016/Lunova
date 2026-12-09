@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP: int = 200
     RETRIEVAL_TOP_K: int = 5
     GEMINI_API_KEY: Optional[str] = None
-    GEMINI_MODEL: str = "gemini-3.6-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     MAX_PROPOSAL_INPUT_CHARS: int = 50000
     RUN_LIVE_LLM_TESTS: int = 0
 

@@ -131,12 +131,15 @@ class GroundingEvaluator(Evaluator):
                     )
 
         # 4. Overall Confidence Score Calculation
-        # Weighted combination: 60% grounding, 30% coverage, -10% per unsupported claim
+        # Weighted combination: 60% grounding, 40% coverage, -10% per unsupported claim
         claim_penalty = min(0.40, unsupported_count * 0.10)
         overall_score = round(
             max(0.10, (grounding_score * 0.60) + (coverage_score * 0.40) - claim_penalty),
             4,
         )
+        # Strict cap when zero company knowledge sources were retrieved
+        if not src_list:
+            overall_score = min(overall_score, 0.30)
 
         # 5. Determine Human Attention Requirement
         requires_human = (
