@@ -6,12 +6,16 @@ provider layer. Never leaks API keys into logs, exceptions, or payloads.
 
 import os
 import re
+import time
+import logging
 from typing import Any, Optional, Type, TypeVar
 
 from ..config import intelligence_config
 from ..exceptions import ProviderError
 from ..logger import log_provider_error
 from .llm import LLMProvider
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -74,6 +78,13 @@ class GeminiProvider(LLMProvider):
         message = re.sub(r"AIza[0-9A-Za-z-_]{35}", "[REDACTED_API_KEY]", message)
         return message
 
+    def _get_candidate_models(self) -> list[str]:
+        candidates = [self._model_name]
+        for fallback in ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"]:
+            if fallback not in candidates:
+                candidates.append(fallback)
+        return candidates
+
     def generate(
         self,
         prompt: str,
@@ -83,27 +94,43 @@ class GeminiProvider(LLMProvider):
     ) -> str:
         """Generate unstructured text completion via Gemini."""
         client = self._get_client()
+        models = self._get_candidate_models()
+        last_exc: Optional[Exception] = None
 
-        try:
-            from google.genai import types
+        for model in models:
+            try:
+                from google.genai import types
 
-            config = types.GenerateContentConfig(
-                temperature=temperature,
-                system_instruction=system_prompt if system_prompt else None,
-            )
-            response = client.models.generate_content(
-                model=self._model_name,
-                contents=prompt,
-                config=config,
-            )
-            if not response or not response.text:
-                raise ProviderError("Gemini returned an empty response.")
-            return response.text
-        except ProviderError:
-            raise
-        except Exception as exc:
-            log_provider_error(self.provider_name, type(exc).__name__)
-            raise ProviderError(f"Gemini generation failed: {self._sanitize_error(str(exc))}") from None
+                config = types.GenerateContentConfig(
+                    temperature=temperature,
+                    system_instruction=system_prompt if system_prompt else None,
+                )
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=config,
+                )
+                if not response or not response.text:
+                    raise ProviderError(f"Gemini model {model} returned an empty response.")
+                return response.text
+            except ProviderError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                err_str = str(exc)
+                if any(k in err_str for k in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE")):
+                    logger.warning(
+                        "Gemini model %s encountered rate limit or service unavailability. Attempting fallback... Detail: %s",
+                        model,
+                        self._sanitize_error(err_str)[:120],
+                    )
+                    time.sleep(0.4)
+                    continue
+                log_provider_error(self.provider_name, type(exc).__name__)
+                raise ProviderError(f"Gemini generation failed: {self._sanitize_error(str(exc))}") from None
+
+        log_provider_error(self.provider_name, type(last_exc).__name__ if last_exc else "QuotaExhausted")
+        raise ProviderError(f"Gemini generation failed across candidate models: {self._sanitize_error(str(last_exc))}") from None
 
     def generate_structured(
         self,
@@ -115,45 +142,59 @@ class GeminiProvider(LLMProvider):
     ) -> T:
         """Generate schema-constrained structured output via Gemini."""
         client = self._get_client()
+        models = self._get_candidate_models()
+        last_exc: Optional[Exception] = None
 
-        try:
-            from google.genai import types
+        for model in models:
+            try:
+                from google.genai import types
 
-            config = types.GenerateContentConfig(
-                temperature=temperature,
-                response_mime_type="application/json",
-                response_schema=response_schema,
-                system_instruction=system_prompt if system_prompt else None,
-            )
-            response = client.models.generate_content(
-                model=self._model_name,
-                contents=prompt,
-                config=config,
-            )
+                config = types.GenerateContentConfig(
+                    temperature=temperature,
+                    response_mime_type="application/json",
+                    response_schema=response_schema,
+                    system_instruction=system_prompt if system_prompt else None,
+                )
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=config,
+                )
 
-            # Case 1: SDK automatically parsed the response into the schema model
-            if hasattr(response, "parsed") and response.parsed is not None:
-                if isinstance(response.parsed, response_schema):
-                    return response.parsed
-                if hasattr(response_schema, "model_validate"):
-                    return response_schema.model_validate(response.parsed)
+                # Case 1: SDK automatically parsed the response into the schema model
+                if hasattr(response, "parsed") and response.parsed is not None:
+                    if isinstance(response.parsed, response_schema):
+                        return response.parsed
+                    if hasattr(response_schema, "model_validate"):
+                        return response_schema.model_validate(response.parsed)
 
-            # Case 2: Parse raw JSON text with Pydantic
-            if response and response.text:
-                if hasattr(response_schema, "model_validate_json"):
-                    return response_schema.model_validate_json(response.text)
-                import json
+                # Case 2: Parse raw JSON text with Pydantic
+                if response and response.text:
+                    if hasattr(response_schema, "model_validate_json"):
+                        return response_schema.model_validate_json(response.text)
+                    import json
 
-                parsed_dict = json.loads(response.text)
-                if hasattr(response_schema, "model_validate"):
-                    return response_schema.model_validate(parsed_dict)
-                return response_schema(**parsed_dict)
+                    parsed_dict = json.loads(response.text)
+                    if hasattr(response_schema, "model_validate"):
+                        return response_schema.model_validate(parsed_dict)
+                    return response_schema(**parsed_dict)
 
-            raise ProviderError("Gemini returned an empty structured response.")
-        except ProviderError:
-            raise
-        except Exception as exc:
-            log_provider_error(self.provider_name, type(exc).__name__)
-            raise ProviderError(
-                f"Gemini structured generation failed: {self._sanitize_error(str(exc))}"
-            ) from None
+                raise ProviderError(f"Gemini model {model} returned an empty structured response.")
+            except ProviderError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                err_str = str(exc)
+                if any(k in err_str for k in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE")):
+                    logger.warning(
+                        "Gemini model %s encountered rate limit or service unavailability. Attempting fallback... Detail: %s",
+                        model,
+                        self._sanitize_error(err_str)[:120],
+                    )
+                    time.sleep(0.4)
+                    continue
+                log_provider_error(self.provider_name, type(exc).__name__)
+                raise ProviderError(f"Gemini generation failed: {self._sanitize_error(str(exc))}") from None
+
+        log_provider_error(self.provider_name, type(last_exc).__name__ if last_exc else "QuotaExhausted")
+        raise ProviderError(f"Gemini generation failed across candidate models: {self._sanitize_error(str(last_exc))}") from None

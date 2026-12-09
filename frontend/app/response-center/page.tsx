@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchProposals,
@@ -62,15 +62,15 @@ export default function ResponseCenterPage() {
   const { data: proposals = [], isLoading: isLoadingProposals, refetch: refetchProposals } = useQuery({
     queryKey: ['proposals'],
     queryFn: fetchProposals,
-    refetchInterval: 10000,
-    staleTime: 1000 * 15,
+    refetchInterval: 5000,
+    staleTime: 1000 * 4,
   });
 
   const { data: metrics, refetch: refetchMetrics } = useQuery({
     queryKey: ['responseCenterMetrics'],
     queryFn: fetchResponseCenterMetrics,
-    refetchInterval: 10000,
-    staleTime: 1000 * 15,
+    refetchInterval: 5000,
+    staleTime: 1000 * 4,
   });
 
   const { data: gmailStatus } = useQuery({
@@ -84,8 +84,47 @@ export default function ResponseCenterPage() {
     queryKey: ['proposalDetail', selectedProposalId],
     queryFn: () => fetchProposalDetail(selectedProposalId!),
     enabled: !!selectedProposalId,
-    staleTime: 1000 * 30,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === 'RECEIVED' || status === 'PROCESSING' ? 3000 : false;
+    },
+    staleTime: 1000 * 10,
   });
+
+  const isAutoSyncingRef = useRef(false);
+  const [isAutoSyncing, setIsAutoSyncing] = useState(false);
+
+  // Automatic background Gmail polling while Response Center is open
+  useEffect(() => {
+    if (!gmailStatus?.connected) return;
+
+    const runAutoSync = async () => {
+      if (isAutoSyncingRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      isAutoSyncingRef.current = true;
+      setIsAutoSyncing(true);
+      try {
+        const res = await syncGmailInbox();
+        if (res && (res.new_emails_count > 0 || res.proposals_created_count > 0)) {
+          queryClient.invalidateQueries({ queryKey: ['proposals'] });
+          queryClient.invalidateQueries({ queryKey: ['responseCenterMetrics'] });
+          setStatusNotification({
+            type: 'success',
+            text: `Auto-sync fetched ${res.new_emails_count} new email(s) and created ${res.proposals_created_count} inquiry(ies).`,
+          });
+        }
+      } catch {
+        // Ignore transient background poll errors or 409 conflicts
+      } finally {
+        isAutoSyncingRef.current = false;
+        setIsAutoSyncing(false);
+      }
+    };
+
+    runAutoSync();
+    const timer = setInterval(runAutoSync, 15000);
+    return () => clearInterval(timer);
+  }, [gmailStatus?.connected, queryClient]);
 
   // Filter proposals
   const filteredProposals = proposals.filter((p) => {
@@ -121,6 +160,7 @@ export default function ResponseCenterPage() {
       const currentDraftBody =
         proposalDetail.outgoing_email?.body ||
         proposalDetail.generated_response?.draft_email_body ||
+        proposalDetail.generated_response?.executive_summary ||
         (typeof proposalDetail.generated_response === 'string' ? proposalDetail.generated_response : '') ||
         '';
       const currentDraftSubject =
@@ -301,8 +341,15 @@ export default function ResponseCenterPage() {
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-xs text-gray-600 shadow-sm">
-            <span className={`w-2 h-2 rounded-full ${gmailStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-            <span>Gmail: <strong>{gmailStatus?.connected ? gmailStatus?.account?.email_address : 'Disconnected'}</strong></span>
+            <span className={`w-2 h-2 rounded-full ${gmailStatus?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
+            <span>
+              Gmail: <strong>{gmailStatus?.connected ? gmailStatus?.account?.email_address : 'Disconnected'}</strong>
+              {gmailStatus?.connected && (
+                <span className="ml-2 text-[10px] text-emerald-700 font-medium">
+                  {isAutoSyncing ? '• Syncing...' : '• Live Auto-Sync (15s)'}
+                </span>
+              )}
+            </span>
           </div>
 
           <Button

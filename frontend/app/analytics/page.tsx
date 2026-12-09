@@ -164,30 +164,49 @@ export default function AnalyticsPage() {
               <TrendingUp className="w-4 h-4 text-blue-600" />
               <h3 className="text-sm font-bold text-gray-900">Proposal Velocity & Approval Trend</h3>
             </div>
-            <span className="text-xs text-gray-500 font-mono">Last 5 Months</span>
+            <span className="text-xs text-gray-500 font-mono">
+              Last {analytics.monthly_velocity.length} Months
+            </span>
           </div>
         </CardHeader>
         <CardContent>
-          {/* Simple Clean Bar Chart Representation */}
-          <div className="grid grid-cols-5 gap-4 pt-4 pb-2 items-end h-44">
-            {analytics.monthly_velocity.map((m) => (
-              <div key={m.month} className="flex flex-col items-center gap-2 h-full justify-end">
-                <div className="flex items-end gap-1.5 w-full justify-center h-32">
-                  <div
-                    className="w-5 sm:w-8 bg-[#EEF0F3] border border-gray-300 rounded-t-lg transition-all"
-                    style={{ height: `${(m.total / 30) * 100}%` }}
-                    title={`Total: ${m.total}`}
-                  />
-                  <div
-                    className="w-5 sm:w-8 bg-blue-600 rounded-t-lg transition-all"
-                    style={{ height: `${(m.approved / 30) * 100}%` }}
-                    title={`Approved: ${m.approved}`}
-                  />
-                </div>
-                <span className="text-xs font-semibold text-gray-700">{m.month}</span>
+          {/* Scaled Bar Chart bounded cleanly inside container */}
+          {(() => {
+            const maxVelocity = Math.max(
+              1,
+              ...analytics.monthly_velocity.map((m) => Math.max(m.total, m.approved))
+            );
+            return (
+              <div
+                className="grid gap-4 pt-4 pb-2 items-end h-44 overflow-hidden"
+                style={{
+                  gridTemplateColumns: `repeat(${Math.max(1, analytics.monthly_velocity.length)}, minmax(0, 1fr))`,
+                }}
+              >
+                {analytics.monthly_velocity.map((m) => {
+                  const totalPct = Math.min(100, Math.round((m.total / maxVelocity) * 100));
+                  const approvedPct = Math.min(100, Math.round((m.approved / maxVelocity) * 100));
+                  return (
+                    <div key={m.month} className="flex flex-col items-center gap-2 h-full justify-end min-w-0">
+                      <div className="flex items-end gap-1.5 w-full justify-center h-32">
+                        <div
+                          className="w-5 sm:w-8 bg-[#EEF0F3] border border-gray-300 rounded-t-lg transition-all"
+                          style={{ height: `${m.total > 0 ? Math.max(6, totalPct) : 0}%` }}
+                          title={`Total: ${m.total}`}
+                        />
+                        <div
+                          className="w-5 sm:w-8 bg-blue-600 rounded-t-lg transition-all"
+                          style={{ height: `${m.approved > 0 ? Math.max(6, approvedPct) : 0}%` }}
+                          title={`Approved & Sent: ${m.approved}`}
+                        />
+                      </div>
+                      <span className="text-xs font-semibold text-gray-700 truncate">{m.month}</span>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            );
+          })()}
 
           <div className="flex items-center justify-center gap-6 mt-4 pt-3 border-t border-[#E2E5E9] text-xs">
             <div className="flex items-center gap-2">

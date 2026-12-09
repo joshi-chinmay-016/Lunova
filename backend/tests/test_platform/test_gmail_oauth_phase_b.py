@@ -264,7 +264,7 @@ async def test_send_service_real_token_retrieval(test_encryption_key):
 
 @pytest.mark.asyncio
 async def test_callback_browser_redirect_success(async_client, test_encryption_key):
-    """Verify that browser requests with Accept: text/html redirect to {FRONTEND_URL}/settings?tab=integrations&connected=gmail."""
+    """Verify that browser requests with Accept: text/html redirect to {FRONTEND_URL}/integrations?connected=gmail."""
     company_id = uuid.uuid4()
     user_id = uuid.uuid4()
     state, nonce = GmailOAuthService.create_oauth_state(company_id, user_id)
@@ -316,7 +316,7 @@ async def test_callback_browser_redirect_success(async_client, test_encryption_k
             )
 
         assert resp.status_code == 302
-        assert resp.headers["location"] == "http://localhost:3000/settings?tab=integrations&connected=gmail"
+        assert resp.headers["location"] == "http://localhost:3000/integrations?connected=gmail"
     finally:
         app.dependency_overrides.pop(get_db, None)
 
@@ -331,7 +331,7 @@ async def test_callback_browser_redirect_on_google_error(async_client):
         follow_redirects=False,
     )
     assert resp.status_code == 302
-    assert resp.headers["location"] == "http://localhost:3000/settings?tab=integrations&error=access_denied"
+    assert resp.headers["location"] == "http://localhost:3000/integrations?error=access_denied"
 
 
 @pytest.mark.asyncio
@@ -344,7 +344,7 @@ async def test_callback_browser_redirect_on_invalid_state(async_client):
         follow_redirects=False,
     )
     assert resp.status_code == 302
-    assert resp.headers["location"] == "http://localhost:3000/settings?tab=integrations&error=invalid_state"
+    assert resp.headers["location"] == "http://localhost:3000/integrations?error=invalid_state"
 
 
 @pytest.mark.asyncio
@@ -357,7 +357,7 @@ async def test_callback_browser_redirect_on_missing_code(async_client):
         follow_redirects=False,
     )
     assert resp.status_code == 302
-    assert resp.headers["location"] == "http://localhost:3000/settings?tab=integrations&error=missing_code"
+    assert resp.headers["location"] == "http://localhost:3000/integrations?error=missing_code"
 
 
 @pytest.mark.asyncio

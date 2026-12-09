@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import get_current_active_user, RoleChecker
@@ -10,7 +11,7 @@ from app.auth.schemas import AuthenticatedUser
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import MissingEncryptionKeyError, InvalidEncryptionKeyError
-from app.models.user import UserRole
+from app.models.user import User, UserRole
 from app.platform.schemas.email_account import (
     ConnectPersonalGmailRequest,
     EmailAccountResponse,
@@ -32,6 +33,8 @@ router = APIRouter(prefix="/integrations/gmail", tags=["Integrations - Gmail"])
     summary="Initiate Gmail OAuth authorization flow",
 )
 async def get_authorization_url(
+    login_hint: Optional[str] = Query(None, description="Optional email address to pre-select in Google OAuth"),
+    switch_account: bool = Query(False, description="Force Google account picker to connect a different email"),
     db: AsyncSession = Depends(get_db),
     current_user: AuthenticatedUser = Depends(RoleChecker([UserRole.ADMIN])),
 ):
@@ -39,13 +42,90 @@ async def get_authorization_url(
     Generates a Google OAuth authorization URL for the company admin
     with a durable, single-use, time-limited CSRF state token bound to the current company.
     """
+    effective_hint = None if switch_account else login_hint
+    if not switch_account and not effective_hint:
+        try:
+            user_res = await db.execute(select(User).filter(User.id == current_user.id))
+            db_user = user_res.scalar_one_or_none()
+            user_email = getattr(db_user, "email", None) if db_user else None
+            if isinstance(user_email, str) and "@" in user_email:
+                effective_hint = user_email
+        except Exception:
+            effective_hint = None
+
+    try:
+        if effective_hint and not switch_account:
+            url, state = await GmailOAuthService.create_authorization_url(
+                company_id=current_user.company_id,
+                user_id=current_user.id,
+                db=db,
+                login_hint=effective_hint,
+                select_account=False,
+            )
+        else:
+            url, state = await GmailOAuthService.create_authorization_url(
+                company_id=current_user.company_id,
+                user_id=current_user.id,
+                db=db,
+            )
+        return GmailAuthUrlResponse(authorization_url=url, state=state)
+    except (MissingEncryptionKeyError, InvalidEncryptionKeyError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Gmail integration configuration error: {str(exc)}",
+        )
+
+
+@router.post(
+    "/connect-login-email",
+    summary="Connect the signed-in admin's login email directly or return pre-targeted OAuth URL",
+)
+async def connect_login_email(
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthenticatedUser = Depends(RoleChecker([UserRole.ADMIN])),
+):
+    """
+    Uses the logged-in admin's email address from their session without asking them to re-enter it.
+    - If valid OAuth credentials for that email already exist in the company tenant, reactivates it immediately.
+    - Otherwise, generates a Google OAuth URL pre-targeted with login_hint=<admin email>.
+    """
+    user_res = await db.execute(select(User).filter(User.id == current_user.id))
+    db_user = user_res.scalar_one_or_none()
+    admin_email = getattr(db_user, "email", None) if db_user else None
+    if not isinstance(admin_email, str) or "@" not in admin_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Signed-in administrator email address not found.",
+        )
+
+    account = await GmailOAuthService.reconnect_existing_account(
+        db=db,
+        company_id=current_user.company_id,
+        email_address=admin_email,
+    )
+    if account:
+        return {
+            "connected": True,
+            "requires_oauth": False,
+            "account": EmailAccountResponse.model_validate(account),
+            "authorization_url": None,
+        }
+
     try:
         url, state = await GmailOAuthService.create_authorization_url(
             company_id=current_user.company_id,
             user_id=current_user.id,
             db=db,
+            login_hint=admin_email,
+            select_account=False,
         )
-        return GmailAuthUrlResponse(authorization_url=url, state=state)
+        return {
+            "connected": False,
+            "requires_oauth": True,
+            "account": None,
+            "authorization_url": url,
+            "state": state,
+        }
     except (MissingEncryptionKeyError, InvalidEncryptionKeyError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -90,7 +170,7 @@ async def oauth_callback(
     def handle_error(status_code: int, detail: str, safe_error_code: str = "gmail_oauth_failed"):
         if is_browser:
             return RedirectResponse(
-                url=f"{frontend_base}/settings?tab=integrations&error={safe_error_code}",
+                url=f"{frontend_base}/integrations?error={safe_error_code}",
                 status_code=status.HTTP_302_FOUND,
             )
         raise HTTPException(status_code=status_code, detail=detail)
@@ -166,7 +246,7 @@ async def oauth_callback(
 
     if is_browser:
         return RedirectResponse(
-            url=f"{frontend_base}/settings?tab=integrations&connected=gmail",
+            url=f"{frontend_base}/integrations?connected=gmail",
             status_code=status.HTTP_302_FOUND,
         )
 
@@ -297,7 +377,7 @@ async def refresh_token(
 )
 async def sync_inbox(
     background_tasks: BackgroundTasks,
-    max_messages: int = Query(10, ge=1, le=50),
+    max_messages: int = Query(20, ge=1, le=50),
     process_in_background: bool = Query(True, description="Run Stage B AI processing in background tasks after fast ingestion"),
     db: AsyncSession = Depends(get_db),
     current_user: AuthenticatedUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.MEMBER])),

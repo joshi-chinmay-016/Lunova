@@ -9,6 +9,7 @@ import {
   fetchGmailStatus,
   getGmailAuthorizeUrl,
   disconnectGmail,
+  connectLoginEmailGmail,
   connectPersonalGmail,
   syncGmailInbox,
   GmailConnectionStatus,
@@ -86,6 +87,21 @@ export function useDisconnectGmail() {
   });
 }
 
+export function useConnectLoginEmailGmail() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => connectLoginEmailGmail(),
+    onSuccess: (res) => {
+      if (res.connected) {
+        queryClient.invalidateQueries({ queryKey: ['settings', 'integrations'] });
+        queryClient.invalidateQueries({ queryKey: ['integrations', 'gmail', 'status'] });
+        queryClient.invalidateQueries({ queryKey: ['proposals'] });
+        queryClient.invalidateQueries({ queryKey: ['responseCenterMetrics'] });
+      }
+    },
+  });
+}
+
 export function useConnectPersonalGmail() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -102,9 +118,10 @@ export function useConnectPersonalGmail() {
 export function useSyncGmail() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: syncGmailInbox,
+    mutationFn: () => syncGmailInbox(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['responseCenterMetrics'] });
       queryClient.invalidateQueries({ queryKey: ['settings', 'integrations'] });
       queryClient.invalidateQueries({ queryKey: ['integrations', 'gmail', 'status'] });
     },

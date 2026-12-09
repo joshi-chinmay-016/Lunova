@@ -6,6 +6,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useCreateProposal } from '@/hooks/useProposals';
+import { useAuth } from '@/hooks/useAuth';
 import { FileUp, Sparkles, Building2, Calendar, Mail, DollarSign } from 'lucide-react';
 
 interface NewProposalModalProps {
@@ -14,6 +15,7 @@ interface NewProposalModalProps {
 }
 
 export const NewProposalModal: React.FC<NewProposalModalProps> = ({ isOpen, onClose }) => {
+  const { user } = useAuth();
   const router = useRouter();
   const createMutation = useCreateProposal();
 
@@ -37,7 +39,7 @@ export const NewProposalModal: React.FC<NewProposalModalProps> = ({ isOpen, onCl
         title: title.trim(),
         customer: customer.trim(),
         deadline: deadline || '2026-10-24',
-        owner: 'Sarah Jenkins',
+        owner: user?.name || 'Workspace Admin',
         sender_address: senderAddress.trim() || 'procurement@client.com',
         estimated_value: estimatedValue.trim() || '$250,000',
         raw_content: rawContent.trim(),

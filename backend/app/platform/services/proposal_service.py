@@ -244,8 +244,12 @@ class ProposalService:
                 draft_body = ""
                 draft_subject = f"Re: {subject}" if subject else "Proposal Response"
                 if result.generated_response:
-                    if hasattr(result.generated_response, "draft_email_body"):
+                    if hasattr(result.generated_response, "draft_email_body") and result.generated_response.draft_email_body:
                         draft_body = result.generated_response.draft_email_body or ""
+                    elif hasattr(result.generated_response, "executive_summary") and result.generated_response.executive_summary:
+                        draft_body = result.generated_response.executive_summary
+                    elif isinstance(result.generated_response, dict):
+                        draft_body = result.generated_response.get("draft_email_body") or result.generated_response.get("executive_summary") or ""
                     elif isinstance(result.generated_response, str):
                         draft_body = result.generated_response
                     if getattr(result.generated_response, "subject_line", None):

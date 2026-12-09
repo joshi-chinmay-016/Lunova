@@ -6,7 +6,7 @@ from uuid import UUID
 
 import httpx
 import jwt
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -140,7 +140,12 @@ class GmailOAuthService:
 
     @classmethod
     async def create_authorization_url(
-        cls, company_id: UUID, user_id: UUID, db: AsyncSession
+        cls,
+        company_id: UUID,
+        user_id: UUID,
+        db: AsyncSession,
+        login_hint: Optional[str] = None,
+        select_account: bool = True,
     ) -> tuple[str, str]:
         """
         Builds the Google OAuth authorization URL requesting offline access (refresh token)
@@ -169,10 +174,12 @@ class GmailOAuthService:
             "response_type": "code",
             "scope": " ".join(cls.get_oauth_scopes()),
             "access_type": "offline",
-            "prompt": "consent select_account",
+            "prompt": "consent select_account" if select_account else "consent",
             "state": state,
             "include_granted_scopes": "true",
         }
+        if login_hint and login_hint.strip():
+            params["login_hint"] = login_hint.strip()
 
         url = f"{GOOGLE_AUTH_URL}?{urllib.parse.urlencode(params)}"
         return url, state
@@ -398,6 +405,18 @@ class GmailOAuthService:
             )
             db.add(account)
 
+        # Ensure other Gmail accounts in this company are deactivated so the new one is primary
+        await db.execute(
+            update(EmailAccount)
+            .where(
+                EmailAccount.company_id == company_id,
+                EmailAccount.provider == EmailProvider.GMAIL.value,
+                EmailAccount.email_address != normalized_email,
+                EmailAccount.is_active == True,
+            )
+            .values(is_active=False, updated_at=now)
+        )
+
         await db.commit()
         await db.refresh(account)
         return account
@@ -619,7 +638,7 @@ class GmailOAuthService:
         )
         result = await db.execute(stmt)
         account = result.scalars().first()
-        if (not account or not account.is_active) and settings.ENVIRONMENT == "development":
+        if not account and settings.ENVIRONMENT == "development":
             dev_stmt = (
                 select(EmailAccount)
                 .filter(
@@ -633,6 +652,63 @@ class GmailOAuthService:
             if dev_account:
                 account = dev_account
         return account
+
+    @classmethod
+    async def reconnect_existing_account(
+        cls,
+        db: AsyncSession,
+        company_id: UUID,
+        email_address: str,
+        encryption_service: Optional[TokenEncryptionService] = None,
+    ) -> Optional[EmailAccount]:
+        """
+        Attempts to reactivate an existing authorized EmailAccount matching the admin's login email
+        if valid OAuth credentials are already stored. Returns the reactivated account on success,
+        or None if full Google OAuth consent is required.
+        """
+        normalized_email = email_address.lower().strip()
+        stmt = select(EmailAccount).filter(
+            EmailAccount.company_id == company_id,
+            EmailAccount.provider == EmailProvider.GMAIL.value,
+            EmailAccount.email_address == normalized_email,
+        )
+        account = (await db.execute(stmt)).scalar_one_or_none()
+        if not account or not account.encrypted_refresh_token:
+            return None
+
+        enc = encryption_service or get_encryption_service()
+        try:
+            decrypted_refresh = enc.decrypt(account.encrypted_refresh_token)
+            if decrypted_refresh.startswith("personal_refresh_token_"):
+                return None
+        except Exception:
+            return None
+
+        now = datetime.now(timezone.utc)
+        # Deactivate other active accounts for this tenant
+        await db.execute(
+            update(EmailAccount)
+            .where(
+                EmailAccount.company_id == company_id,
+                EmailAccount.provider == EmailProvider.GMAIL.value,
+                EmailAccount.email_address != normalized_email,
+                EmailAccount.is_active == True,
+            )
+            .values(is_active=False, updated_at=now)
+        )
+
+        # Force refresh validation if token is expired or near expiry
+        try:
+            if not account.token_expiry or account.token_expiry <= now + timedelta(minutes=5):
+                account = await cls.refresh_access_token(db, account, encryption_service=enc)
+            else:
+                account.is_active = True
+                account.updated_at = now
+                await db.commit()
+                await db.refresh(account)
+            return account
+        except ValueError:
+            return None
 
     @classmethod
     async def disconnect_account(cls, db: AsyncSession, company_id: UUID) -> bool:

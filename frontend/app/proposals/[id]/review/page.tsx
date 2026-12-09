@@ -9,6 +9,7 @@ import {
   useRejectProposal,
   useUpdateProposal,
 } from '@/hooks/useProposals';
+import { useAuth } from '@/hooks/useAuth';
 import { ProposalStatusBadge } from '@/components/proposals/ProposalStatusBadge';
 import { Card, CardHeader, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -37,6 +38,7 @@ import {
 } from 'lucide-react';
 
 export default function ProposalReviewPage() {
+  const { user } = useAuth();
   const params = useParams();
   const router = useRouter();
   const id = params?.id as string;
@@ -692,12 +694,17 @@ export default function ProposalReviewPage() {
                   <div className="space-y-3">
                     <div className="p-3.5 rounded-xl bg-canvas border border-border-subtle flex items-start gap-3">
                       <div className="w-7 h-7 rounded-full bg-brand-subtle text-brand flex items-center justify-center font-bold text-xs shrink-0">
-                        SJ
+                        {(user?.name || 'Admin')
+                          .split(' ')
+                          .map((n) => n[0])
+                          .join('')
+                          .toUpperCase()
+                          .slice(0, 2)}
                       </div>
                       <div className="space-y-1 text-xs">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-ink">Sarah Jenkins</span>
-                          <span className="text-slate">• Solutions Lead</span>
+                          <span className="font-bold text-ink">{user?.name || 'Workspace Admin'}</span>
+                          <span className="text-slate">• {user?.role || 'ADMIN'}</span>
                           <span className="text-slate">• Current Session</span>
                         </div>
                         <p className="text-slate">
